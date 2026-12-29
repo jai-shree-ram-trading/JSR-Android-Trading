@@ -148,7 +148,7 @@ tab = r'''    private fun showTab(tab: String) {
                         line.addView(label(item, 12, white, true), LinearLayout.LayoutParams(0, -2, 1f))
                         line.addView(label("VALUE PENDING VERIFICATION", 9, Color.rgb(255, 190, 95), true))
                         box.addView(line)
-                        box.addView(View(this), LinearLayout.LayoutParams(-1, dp(5)))
+                        box.addView(android.view.View(this), LinearLayout.LayoutParams(-1, dp(5)))
                     }
                 }
                 box.addView(label("No strategy values are guessed or fabricated. Exact values and any additional conditions must be checked against the original Python configuration before this panel is marked complete or made editable.", 11, muted, false).apply { setPadding(0, dp(12), 0, 0) })
