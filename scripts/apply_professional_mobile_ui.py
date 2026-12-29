@@ -144,7 +144,7 @@ dashboard = r'''    private fun buildDashboard() {
         setContentView(root)
     }'''
 
-tab = r'''    private fun renderConfigAsset(assetName: String) {
+tab = r'''    private fun renderConfigAsset(target: LinearLayout, assetName: String) {
         try {
             val raw = assets.open(assetName).bufferedReader(Charsets.UTF_8).use { it.readText() }
             val entries = org.json.JSONArray(raw)
@@ -154,17 +154,17 @@ tab = r'''    private fun renderConfigAsset(assetName: String) {
                 val key = item.optString("key", "Setting")
                 val value = item.optString("value", "—")
                 if (key == "__SECTION__") {
-                    content.addView(label(section.uppercase(), 10, cyan, true).apply { setPadding(0, dp(12), 0, dp(7)) })
+                    target.addView(label(section.uppercase(), 10, cyan, true).apply { setPadding(0, dp(12), 0, dp(7)) })
                 } else {
                     val line = row().apply { setPadding(dp(11), dp(9), dp(11), dp(9)); setBackgroundColor(panel) }
                     line.addView(label(key, 11, white, true), LinearLayout.LayoutParams(0, -2, 1f))
                     line.addView(label(value, 10, cyan, true))
-                    content.addView(line)
-                    content.addView(android.view.View(this), LinearLayout.LayoutParams(-1, dp(4)))
+                    target.addView(line)
+                    target.addView(android.view.View(this), LinearLayout.LayoutParams(-1, dp(4)))
                 }
             }
         } catch (e: Exception) {
-            content.addView(label("Could not load packaged configuration: " + e.message, 10, Color.rgb(255, 190, 95), false))
+            target.addView(label("Could not load packaged configuration: " + e.message, 10, Color.rgb(255, 190, 95), false))
         }
     }
 
@@ -208,10 +208,10 @@ tab = r'''    private fun renderConfigAsset(assetName: String) {
                 }
                 fun heading(value: String) { box.addView(label(value, 10, cyan, true).apply { setPadding(0, dp(13), 0, dp(7)) }) }
                 heading("COMPLETE MAIN STRATEGY CONFIGURATION")
-                renderConfigAsset("strategy_main_config.json")
+                renderConfigAsset(box, "strategy_main_config.json")
                 box.addView(label("AI INDUSTRY TRADER CONFIGURATION", 13, white, true).apply { setPadding(0, dp(18), 0, dp(5)) })
                 box.addView(label("Separate original configuration; not merged with main strategy defaults.", 10, muted, false).apply { setPadding(0, 0, 0, dp(8)) })
-                renderConfigAsset("strategy_ai_industry_config.json")
+                renderConfigAsset(box, "strategy_ai_industry_config.json")
                 box.addView(label("Configuration is generated from the original JSON files at build time and displayed read-only. Original Python engine remains authoritative. Values can change if source configuration changes; this screen is a packaged snapshot, not a live editable control surface.", 10, muted, false).apply { setPadding(0, dp(14), 0, 0) })
                 box.addView(label("Values above are the verified configuration snapshot from Build #29 diagnostics. The original Python engine remains authoritative and may hot-reload its config; this panel is a read-only snapshot, not an editable control surface. Runtime display and device behavior still require on-device validation.", 10, muted, false).apply { setPadding(0, dp(14), 0, 0) })
             }
