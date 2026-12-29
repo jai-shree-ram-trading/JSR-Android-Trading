@@ -54,17 +54,19 @@ dashboard = r'''    private fun buildDashboard() {
         page.addView(market)
 
         page.addView(sectionTitle("TRADING"))
+        val tabScroller = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
         val tabs = row()
-        listOf("Portfolio", "Watchlist", "Orders").forEach { tab ->
+        listOf("Portfolio", "Watchlist", "Orders", "AI Trader", "Research", "Strategy", "P&L").forEach { tab ->
             val b = Button(this).apply {
-                text = tab; textSize = 11f; isAllCaps = false
+                text = tab; textSize = 10f; isAllCaps = false
                 setTextColor(if (selectedTab == tab) bg else white)
                 setBackgroundColor(if (selectedTab == tab) cyan else panel)
-                setOnClickListener { selectedTab = tab; showTab(tab) }
+                setOnClickListener { selectedTab = tab; showTab(tab); buildDashboard() }
             }
-            tabs.addView(b, LinearLayout.LayoutParams(0, dp(46), 1f).apply { if (tab != "Portfolio") marginStart = dp(7) })
+            tabs.addView(b, LinearLayout.LayoutParams(dp(112), dp(46)).apply { marginEnd = dp(7) })
         }
-        page.addView(tabs)
+        tabScroller.addView(tabs)
+        page.addView(tabScroller)
         content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         page.addView(content)
         showTab(selectedTab)
@@ -94,6 +96,34 @@ tab = r'''    private fun showTab(tab: String) {
             "Watchlist" -> {
                 box.addView(label("Market watchlist", 16, white, true))
                 box.addView(label("The original strategy watchlist requires the Android market-data integration. No placeholder symbols or prices are shown as live data.", 12, muted, false).apply { setPadding(0, dp(7), 0, 0) })
+            }
+            "Orders" -> {
+                box.addView(label("PAPER orders", 16, white, true))
+                box.addView(label("Simulation orders will be listed here when returned by the existing PAPER bridge. Live broker order placement remains locked.", 12, muted, false).apply { setPadding(0, dp(7), 0, 0) })
+            }
+            "AI Trader" -> {
+                box.addView(label("AI INDUSTRY TRADER", 16, white, true))
+                box.addView(label("Industry Identification  ·  Industry Analysis  ·  Stock Shortlist  ·  Company Comparison  ·  Stock Research & Valuation", 12, cyan, true).apply { setPadding(0, dp(9), 0, 0) })
+                box.addView(label("These original desktop workflows are listed here as mobile destinations. Their live results will appear only after each existing Python module is connected and validated through the Android bridge.", 12, muted, false).apply { setPadding(0, dp(8), 0, 0) })
+                box.addView(label("Integration status: NOT YET VERIFIED", 10, Color.rgb(255, 190, 95), true).apply { setPadding(0, dp(12), 0, 0) })
+            }
+            "Research" -> {
+                box.addView(label("STOCK RESEARCH & SHORTLIST", 16, white, true))
+                box.addView(label("Stock shortlist, company comparison and valuation workspace.", 12, cyan, true).apply { setPadding(0, dp(8), 0, 0) })
+                box.addView(label("Research output is not fabricated. Connect the original research modules to the Android bridge before showing results.", 12, muted, false).apply { setPadding(0, dp(8), 0, 0) })
+                box.addView(label("Integration status: NOT YET VERIFIED", 10, Color.rgb(255, 190, 95), true).apply { setPadding(0, dp(12), 0, 0) })
+            }
+            "Strategy" -> {
+                box.addView(label("STRATEGY & RISK CONTROLS", 16, white, true))
+                box.addView(label("Historical / Live / Paper mode · Universe · Swing · Main Multiplier · Max Loss · Haircut · CNC Plan · Strategy Conditions", 12, cyan, true).apply { setPadding(0, dp(8), 0, 0) })
+                box.addView(label("Controls are shown as mobile navigation targets only. Existing strategy values must be read from the original configuration and validated before editable controls are enabled.", 12, muted, false).apply { setPadding(0, dp(8), 0, 0) })
+                box.addView(label("Integration status: NOT YET VERIFIED", 10, Color.rgb(255, 190, 95), true).apply { setPadding(0, dp(12), 0, 0) })
+            }
+            "P&L" -> {
+                box.addView(label("P&L CALENDAR", 16, white, true))
+                box.addView(label("Daily and monthly realised / unrealised performance calendar.", 12, cyan, true).apply { setPadding(0, dp(8), 0, 0) })
+                box.addView(label("Calendar values will be sourced from the original ledger only after Android data integration is validated.", 12, muted, false).apply { setPadding(0, dp(8), 0, 0) })
+                box.addView(label("Integration status: NOT YET VERIFIED", 10, Color.rgb(255, 190, 95), true).apply { setPadding(0, dp(12), 0, 0) })
             }
             else -> {
                 box.addView(label("PAPER orders", 16, white, true))
