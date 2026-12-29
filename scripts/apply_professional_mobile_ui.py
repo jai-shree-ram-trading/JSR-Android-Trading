@@ -299,6 +299,7 @@ def save_config(profile, proposed):
     old = json.loads(path.read_text(encoding="utf-8"))
     new = json.loads(proposed)
     if not isinstance(new, dict): raise ValueError("Configuration must be a JSON object")
+    _check_finite(new)
     _validate_same_schema(old, new)
     if new.get("live_enabled", False) is not False: raise ValueError("LIVE mode is locked")
     if new.get("paper_enabled", True) is not True: raise ValueError("PAPER mode must remain enabled")
