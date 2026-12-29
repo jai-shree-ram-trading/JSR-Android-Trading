@@ -84,6 +84,30 @@ jobs:
                               pass
           PY
 
+      - name: Pin Breeze Connect to Chaquopy-index version
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          old = "breeze-connect==1.0.69"
+          new = "breeze-connect==1.0.13"
+          changed = []
+          for path in Path("app").rglob("*"):
+              if not path.is_file() or path.suffix not in {".txt", ".toml", ".gradle", ".kts", ".py"}:
+                  continue
+              try:
+                  source = path.read_text()
+              except (UnicodeDecodeError, OSError):
+                  continue
+              updated = source.replace(old, new)
+              if updated != source:
+                  path.write_text(updated)
+                  changed.append(str(path))
+          if not changed:
+              raise SystemExit("Could not find breeze-connect==1.0.69 to replace; refusing to guess.")
+          print("Updated Breeze Connect pin in: " + ", ".join(changed))
+          PY
+
       - name: Align Java and Kotlin JVM targets
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
