@@ -95,6 +95,54 @@ jobs:
           grep -n -E 'application|activity|icon|roundIcon' app/src/main/AndroidManifest.xml || true
           echo "=== AVAILABLE RAM LALLA / LAUNCHER ASSETS ==="
           find app/src/main -type f | grep -Ei 'ram.?lalla|ic_launcher|mipmap|drawable' | sort || true
+      - name: Extract verified strategy defaults for review
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          python - <<'PY'
+          import json, re
+          from pathlib import Path
+          base = Path("app/src/main/python/original_engine")
+          candidates = [
+              base / "app_modules/user_default_config.json",
+              base / "Data/AI_Industry_Trader/Config.json",
+          ]
+          def safe(value, key=""):
+              if re.search(r"api.?key|secret|token|password|credential|session|auth", key, re.I):
+                  return "[REDACTED]"
+              if isinstance(value, dict):
+                  return {str(k): safe(v, str(k)) for k, v in value.items()}
+              if isinstance(value, list):
+                  return [safe(v, key) for v in value[:100]]
+              return value
+          for path in candidates:
+              print(f"=== VERIFIED CONFIG: {path} ===")
+              if not path.is_file():
+                  print("NOT FOUND")
+                  continue
+              try:
+                  data = json.loads(path.read_text(encoding="utf-8"))
+              except Exception as exc:
+                  print(f"Could not parse JSON: {exc}")
+                  continue
+              print(json.dumps(safe(data), indent=2, ensure_ascii=False)[:30000])
+          print("=== STRATEGY SOURCE MATCHES (context) ===")
+          terms = re.compile(r"max.?loss|haircut|multiplier|swing|trading.?universe|historical.?mode|paper.?mode|cnc|entry.?condition|exit.?condition|stop.?loss|target", re.I)
+          count = 0
+          for path in base.rglob("*.py"):
+              try:
+                  lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()
+              except OSError:
+                  continue
+              for i, line in enumerate(lines):
+                  if terms.search(line) and not re.search(r"password|secret|api.?key|token", line, re.I):
+                      print(f"{path}:{i+1}: {line.strip()[:240]}")
+                      count += 1
+                      if count >= 250:
+                          break
+              if count >= 250:
+                  break
+          PY
+
       - name: Verify Android-compatible NumPy pin
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
