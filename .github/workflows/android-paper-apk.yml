@@ -41,6 +41,16 @@ jobs:
           test -f "$RUNNER_TEMP/jsr/JSR_Android16_Chaquopy_PAPER/settings.gradle.kts"
           echo "PROJECT_DIR=$RUNNER_TEMP/jsr/JSR_Android16_Chaquopy_PAPER" >> "$GITHUB_ENV"
 
+      - name: Inspect Android app integration points
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          echo "=== PROJECT FILES ==="
+          find app/src -maxdepth 6 -type f | sort
+          echo "=== BREEZE / MARKET DATA / CREDENTIAL REFERENCES ==="
+          grep -R -n -i -E 'breeze|market.?data|quote|api.?key|api.?secret|session.?token|not connected|not loaded|portfolio' app/src --include='*.py' --include='*.kt' --include='*.java' --include='*.xml' | head -n 400 || true
+          echo "=== PYTHON ENTRYPOINTS ==="
+          find app/src/main/python -maxdepth 3 -type f -print 2>/dev/null | sort
+
       - name: Verify Android-compatible NumPy pin
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
