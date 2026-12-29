@@ -278,6 +278,33 @@ jobs:
         run: |
           python "$GITHUB_WORKSPACE/scripts/verify_apk_contents.py" app/build/outputs/apk/debug/*.apk
 
+      - name: Upload built APK for UI verification
+        uses: actions/upload-artifact@v4
+        with:
+          name: JSR-Android16-PAPER-debug
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Export UI source for integration review
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          echo "=== MAIN ACTIVITY SOURCE ==="
+          sed -n '1,260p' app/src/main/java/com/jsr/trading/MainActivity.kt
+          echo "=== APP GRADLE ==="
+          sed -n '1,220p' app/build.gradle.kts
+
+  ui-smoke-test:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Download the already-built APK
+        uses: actions/download-artifact@v4
+        with:
+          name: JSR-Android16-PAPER-debug
+          path: apk
+
       - name: Android Emulator launch and UI smoke test
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -289,7 +316,7 @@ jobs:
           disable-animations: true
           script: |
             set -euo pipefail
-            APK="$(find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' -print -quit)"
+            APK="$(find apk -maxdepth 2 -name '*.apk' -print -quit)"
             test -n "$APK"
             PKG="$("${ANDROID_HOME}/cmdline-tools/latest/bin/apkanalyzer" manifest application-id "$APK")"
             test -n "$PKG"
@@ -307,8 +334,7 @@ jobs:
             grep -q 'LIVE MARKET' jsr-home.xml
             grep -q 'HISTORICAL REPLAY' jsr-home.xml
             grep -q 'HISTORICAL BACKTEST' jsr-home.xml
-            echo "PASS: dashboard and all three engine controls are visible in the UI hierarchy"
-            # Open Strategy tab and verify the original settings snapshot is rendered.
+            echo "PASS: dashboard and engine controls visible"
             adb shell input tap 540 590
             sleep 2
             adb shell uiautomator dump /sdcard/jsr-strategy.xml >/dev/null
@@ -316,12 +342,11 @@ jobs:
             test -s jsr-strategy.xml
             grep -q 'VERIFIED ORIGINAL STRATEGY SETTINGS' jsr-strategy.xml
             grep -q 'COMPLETE MAIN STRATEGY CONFIGURATION' jsr-strategy.xml
-            echo "PASS: Strategy tab and original configuration snapshot are visible"
+            echo "PASS: Strategy settings snapshot visible"
             adb exec-out screencap -p > jsr-emulator-strategy.png
-            # Capture logcat and fail on a fatal crash from this app.
             adb logcat -d -t 4000 > jsr-emulator-logcat.txt
-            if grep -E 'FATAL EXCEPTION|Fatal signal' jsr-emulator-logcat.txt | grep -F "$PKG" >/dev/null; then
-              echo "Fatal app crash detected in emulator logcat"
+            if grep -E 'FATAL EXCEPTION|Fatal signal' jsr-emulator-logcat.txt >/dev/null; then
+              echo "Fatal app crash detected"
               exit 1
             fi
 
@@ -338,19 +363,3 @@ jobs:
             jsr-emulator-logcat.txt
           if-no-files-found: ignore
           retention-days: 14
-
-      - name: Upload debug APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: JSR-Android16-PAPER-debug
-          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
-          retention-days: 14
-
-      - name: Export UI source for integration review
-        working-directory: ${{ env.PROJECT_DIR }}
-        run: |
-          echo "=== MAIN ACTIVITY SOURCE ==="
-          sed -n '1,260p' app/src/main/java/com/jsr/trading/MainActivity.kt
-          echo "=== APP GRADLE ==="
-          sed -n '1,220p' app/build.gradle.kts
