@@ -47,6 +47,14 @@ jobs:
         working-directory: ${{ env.PROJECT_DIR }}
         run: python "$GITHUB_WORKSPACE/scripts/apply_professional_mobile_ui.py"
 
+      - name: Install allowlisted historical and PAPER engine bridge
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          mkdir -p app/src/main/python/android_bridge
+          cp "$GITHUB_WORKSPACE/scripts/mobile_engine_bridge.py" app/src/main/python/android_bridge/mobile_engine_bridge.py
+          python -m py_compile app/src/main/python/android_bridge/mobile_engine_bridge.py
+          echo "Installed Android bridge: Historical Replay, Historical Backtest, Live-market PAPER only"
+
       - name: Test PAPER configuration safety bridge
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
