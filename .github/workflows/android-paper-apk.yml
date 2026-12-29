@@ -164,3 +164,11 @@ jobs:
           path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14
+
+      - name: Export UI source for integration review
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          echo "=== MAIN ACTIVITY SOURCE ==="
+          sed -n '1,260p' app/src/main/java/com/jsr/trading/MainActivity.kt
+          echo "=== APP GRADLE ==="
+          sed -n '1,220p' app/build.gradle.kts
