@@ -4,6 +4,9 @@ import re
 p = Path("app/src/main/java/com/jsr/trading/MainActivity.kt")
 s = p.read_text()
 
+if "import android.widget.HorizontalScrollView" not in s:
+    s = s.replace("import android.widget.ScrollView", "import android.widget.ScrollView\nimport android.widget.HorizontalScrollView")
+
 dashboard = r'''    private fun buildDashboard() {
         root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(bg) }
         val top = LinearLayout(this).apply {
