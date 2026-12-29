@@ -13,7 +13,7 @@ import time
 from datetime import date
 from pathlib import Path
 
-_ENGINE_DIR = Path(__file__).resolve().parent / "original_engine"
+_ENGINE_DIR = Path(__file__).resolve().parent.parent / "original_engine"
 _ENGINE_FILE = _ENGINE_DIR / "BreezeTrading.py"
 _LOCK = threading.RLock()
 _STATE = {
