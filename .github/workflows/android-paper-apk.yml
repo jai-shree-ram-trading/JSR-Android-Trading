@@ -47,6 +47,33 @@ jobs:
         working-directory: ${{ env.PROJECT_DIR }}
         run: python "$GITHUB_WORKSPACE/scripts/apply_professional_mobile_ui.py"
 
+      - name: Install Shri Ram launcher icon
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          root = Path("app/src/main")
+          source = root / "python/original_engine/Config/ram_lalla_icon.png"
+          if not source.is_file():
+              raise SystemExit(f"Required Shri Ram icon asset missing: {source}")
+          target_dir = root / "res/drawable-nodpi"
+          target_dir.mkdir(parents=True, exist_ok=True)
+          target = target_dir / "jsr_ram_lalla.png"
+          target.write_bytes(source.read_bytes())
+          manifest = root / "AndroidManifest.xml"
+          tree = ET.parse(manifest)
+          app = tree.getroot().find("application")
+          if app is None:
+              raise SystemExit("AndroidManifest.xml has no application element")
+          ns = "{http://schemas.android.com/apk/res/android}"
+          app.set(ns + "icon", "@drawable/jsr_ram_lalla")
+          app.set(ns + "roundIcon", "@drawable/jsr_ram_lalla")
+          tree.write(manifest, encoding="utf-8", xml_declaration=True)
+          print(f"Installed launcher icon: {target}")
+          print("Manifest icon and roundIcon now point to @drawable/jsr_ram_lalla")
+          PY
+
       - name: Inspect Android app integration points
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
