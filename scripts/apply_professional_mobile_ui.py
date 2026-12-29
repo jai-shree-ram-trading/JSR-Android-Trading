@@ -245,6 +245,7 @@ bridge.parent.mkdir(parents=True, exist_ok=True)
 bridge.write_text(r'''import json
 import math
 import os
+import re
 import tempfile
 from pathlib import Path
 
