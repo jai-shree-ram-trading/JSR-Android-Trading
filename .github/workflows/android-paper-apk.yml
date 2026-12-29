@@ -5,6 +5,8 @@ on:
     paths:
       - "JSR_ANDROID16_One_Go_Consolidated_Project.zip"
       - "android-ui/MainActivity.kt"
+      - "android-ui/paper_bridge.py"
+      - "android-ui/original_engine_gate.py"
       - ".github/workflows/android-paper-apk.yml"
   workflow_dispatch:
 
@@ -44,6 +46,8 @@ jobs:
       - name: Install mobile dashboard UI
         run: |
           cp android-ui/MainActivity.kt "$RUNNER_TEMP/jsr/JSR_Android16_Chaquopy_PAPER/app/src/main/java/com/jsr/trading/MainActivity.kt"
+          cp android-ui/paper_bridge.py "$RUNNER_TEMP/jsr/JSR_Android16_Chaquopy_PAPER/app/src/main/python/android_bridge/paper_bridge.py"
+          cp android-ui/original_engine_gate.py "$RUNNER_TEMP/jsr/JSR_Android16_Chaquopy_PAPER/app/src/main/python/android_bridge/original_engine_gate.py"
 
       - name: Align Java and Kotlin JVM targets
         working-directory: ${{ env.PROJECT_DIR }}
@@ -79,7 +83,7 @@ jobs:
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: JSR-Android16-PAPER-dashboard-debug
+          name: JSR-Android16-PAPER-engine-diagnostics-debug
           path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14
