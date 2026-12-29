@@ -47,20 +47,23 @@ jobs:
           from pathlib import Path
           p = Path("app/build.gradle.kts")
           s = p.read_text()
-          marker = 'android {\n'
-          addition = '''android {
+          marker = "android {\n"
+          compile_options = """android {
               compileOptions {
                   sourceCompatibility = JavaVersion.VERSION_21
                   targetCompatibility = JavaVersion.VERSION_21
               }
-          }
+          """
+          if "sourceCompatibility = JavaVersion.VERSION_21" not in s:
+              if marker not in s:
+                  raise SystemExit("Could not find android block in app/build.gradle.kts")
+              s = s.replace(marker, compile_options, 1)
+              s += """
 
           tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
               kotlinOptions.jvmTarget = "21"
           }
-          '''
-          if "sourceCompatibility = JavaVersion.VERSION_21" not in s:
-              s = s.replace(marker, addition, 1)
+          """
               p.write_text(s)
           PY
 
