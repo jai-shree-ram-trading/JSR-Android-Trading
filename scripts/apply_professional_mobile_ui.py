@@ -273,6 +273,24 @@ def _check_finite(value, key="configuration"):
     elif isinstance(value, list):
         for index, child in enumerate(value): _check_finite(child, key + "[" + str(index) + "]")
 
+def _validate_same_schema(original, proposed, path="configuration"):
+    if type(original) is not type(proposed):
+        raise ValueError("Wrong value type: " + path)
+    if isinstance(original, dict):
+        if set(original) != set(proposed):
+            raise ValueError("Nested keys cannot be added or removed: " + path)
+        for key in original:
+            child_path = path + "." + str(key)
+            if re.search(r"api.?key|secret|token|password|credential|session|auth", str(key), re.I):
+                if proposed[key] != original[key]:
+                    raise ValueError("Credential fields cannot be edited here: " + child_path)
+            _validate_same_schema(original[key], proposed[key], child_path)
+    elif isinstance(original, list):
+        if len(original) != len(proposed):
+            raise ValueError("List length cannot be changed: " + path)
+        for index, (old_item, new_item) in enumerate(zip(original, proposed)):
+            _validate_same_schema(old_item, new_item, path + "[" + str(index) + "]")
+
 def load_config(profile):
     return json.dumps(json.loads(_path(profile).read_text(encoding="utf-8")), ensure_ascii=False, indent=2)
 def save_config(profile, proposed):
@@ -280,12 +298,9 @@ def save_config(profile, proposed):
     old = json.loads(path.read_text(encoding="utf-8"))
     new = json.loads(proposed)
     if not isinstance(new, dict): raise ValueError("Configuration must be a JSON object")
-    if set(new) != set(old): raise ValueError("Keys cannot be added or removed")
-    for key, value in new.items():
-        original = old[key]
-        if type(value) is not type(original): raise ValueError("Wrong value type: " + key)
-        if key in ("live_enabled",) and value is not False: raise ValueError("LIVE mode is locked")
-        if key in ("paper_enabled",) and value is not True: raise ValueError("PAPER mode must remain enabled")
+    _validate_same_schema(old, new)
+    if new.get("live_enabled", False) is not False: raise ValueError("LIVE mode is locked")
+    if new.get("paper_enabled", True) is not True: raise ValueError("PAPER mode must remain enabled")
     _check_finite(new)
     _atomic_write(path, json.dumps(new, ensure_ascii=False, indent=2))
     return load_config(profile)
