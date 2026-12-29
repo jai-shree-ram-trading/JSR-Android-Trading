@@ -176,9 +176,7 @@ jobs:
       - name: Verify APK contents
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
-          if [ -f scripts/verify_apk_contents.py ]; then
-            python scripts/verify_apk_contents.py app/build/outputs/apk/debug/*.apk
-          fi
+          python "$GITHUB_WORKSPACE/scripts/verify_apk_contents.py" app/build/outputs/apk/debug/*.apk
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
