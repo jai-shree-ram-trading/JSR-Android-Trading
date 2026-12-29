@@ -1,5 +1,45 @@
 from pathlib import Path
 import re
+import json
+
+# Package a redacted, complete read-only snapshot of the original JSON configurations.
+import json
+import re
+from pathlib import Path
+
+engine = Path("app/src/main/python/original_engine")
+assets = Path("app/src/main/assets")
+assets.mkdir(parents=True, exist_ok=True)
+sensitive = re.compile(r"api.?key|secret|token|password|credential|session|auth", re.I)
+
+def flatten(data, output, section="General"):
+    if isinstance(data, dict):
+        for key, value in data.items():
+            name = str(key)
+            if sensitive.search(name):
+                output.append({"section": section, "key": name, "value": "[REDACTED]"})
+            elif isinstance(value, dict):
+                output.append({"section": name, "key": "__SECTION__", "value": ""})
+                flatten(value, output, name)
+            elif isinstance(value, list):
+                output.append({"section": section, "key": name, "value": json.dumps(value, ensure_ascii=False)})
+            else:
+                output.append({"section": section, "key": name, "value": str(value)})
+    elif isinstance(data, list):
+        for index, value in enumerate(data):
+            flatten(value, output, f"{section} [{index}]")
+
+for source, target in [
+    (engine / "app_modules/user_default_config.json", assets / "strategy_main_config.json"),
+    (engine / "Data/AI_Industry_Trader/Config.json", assets / "strategy_ai_industry_config.json"),
+]:
+    if not source.is_file():
+        raise SystemExit(f"Required original strategy config missing: {source}")
+    parsed = json.loads(source.read_text(encoding="utf-8"))
+    rows = []
+    flatten(parsed, rows)
+    target.write_text(json.dumps(rows, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"Packaged {len(rows)} redacted configuration entries from {source} -> {target}")
 
 p = Path("app/src/main/java/com/jsr/trading/MainActivity.kt")
 s = p.read_text()
@@ -104,7 +144,31 @@ dashboard = r'''    private fun buildDashboard() {
         setContentView(root)
     }'''
 
-tab = r'''    private fun showTab(tab: String) {
+tab = r'''    private fun renderConfigAsset(assetName: String) {
+        try {
+            val raw = assets.open(assetName).bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val entries = org.json.JSONArray(raw)
+            for (i in 0 until entries.length()) {
+                val item = entries.getJSONObject(i)
+                val section = item.optString("section", "Configuration")
+                val key = item.optString("key", "Setting")
+                val value = item.optString("value", "—")
+                if (key == "__SECTION__") {
+                    content.addView(label(section.uppercase(), 10, cyan, true).apply { setPadding(0, dp(12), 0, dp(7)) })
+                } else {
+                    val line = row().apply { setPadding(dp(11), dp(9), dp(11), dp(9)); setBackgroundColor(panel) }
+                    line.addView(label(key, 11, white, true), LinearLayout.LayoutParams(0, -2, 1f))
+                    line.addView(label(value, 10, cyan, true))
+                    content.addView(line)
+                    content.addView(android.view.View(this), LinearLayout.LayoutParams(-1, dp(4)))
+                }
+            }
+        } catch (e: Exception) {
+            content.addView(label("Could not load packaged configuration: " + e.message, 10, Color.rgb(255, 190, 95), false))
+        }
+    }
+
+    private fun showTab(tab: String) {
         content.removeAllViews()
         val box = card()
         when (tab) {
@@ -143,71 +207,12 @@ tab = r'''    private fun showTab(tab: String) {
                     box.addView(android.view.View(this), LinearLayout.LayoutParams(-1, dp(4)))
                 }
                 fun heading(value: String) { box.addView(label(value, 10, cyan, true).apply { setPadding(0, dp(13), 0, dp(7)) }) }
-                heading("TRADING MODE & ENGINE")
-                setting("Engine enabled", "OFF (manual start)")
-                setting("PAPER mode", "ENABLED")
-                setting("LIVE mode", "DISABLED / LOCKED")
-                setting("Industry universe", "NSE500")
-                setting("Industry trader mode", "HISTORICAL")
-                setting("Engine selection", "TRIPLE: MAIN + SpikeFade + Swing")
-                setting("Swing model", "Q5: SharpeMom · Hold-20 · No SMA100")
-                setting("Capital compounding", "ON")
-                setting("Maximum open positions", "2")
-                setting("Max positions / industry", "1")
-                heading("CAPITAL & ALLOCATION")
-                setting("Starting capital", "₹7,70,000")
-                setting("Long allocation", "₹2,00,000")
-                setting("Short allocation", "₹2,00,000")
-                setting("CNC / delivery capital", "₹7,00,000")
-                setting("Haircut", "70%")
-                setting("CNC plan", "Prime 4999 (0.10%)")
-                setting("Capital switching", "Two-Way (SW ↔ MAIN)")
-                heading("ENTRY WINDOW & FILTERS")
-                setting("Long observe from", "09:31")
-                setting("Short observe from", "10:00")
-                setting("Entry window", "10:26 – 10:35")
-                setting("Square-off time", "15:12")
-                setting("Minimum stock move", "1.0%")
-                setting("Minimum short stock move", "1.0%")
-                setting("Long minimum daily ATR", "2.0%")
-                setting("Maximum VWAP extension", "3.0%")
-                setting("Maximum stock extension", "8.0%")
-                setting("Entry scan interval", "5 minutes")
-                setting("Long market above VWAP", "At least 50%")
-                setting("Short industry relative strength", "Maximum −0.5%")
-                heading("STOP, TARGET & LOSS LIMITS")
-                setting("Long / main stop loss", "5.0%")
-                setting("Long / main target", "15.0%")
-                setting("Short stop loss", "2.5%")
-                setting("Short target", "3.5%")
-                setting("Maximum daily loss", "₹22,000")
-                setting("Maximum daily loss (GUI)", "2.0%")
-                setting("Daily profit-lock trigger", "₹20,000")
-                setting("Profit giveback limit", "30%")
-                setting("Profit-lock square-off", "ON")
-                setting("Monthly brake", "ON · 3.0%")
-                setting("Monthly brake stop amount", "₹61,600")
-                heading("SAFETY & OPTIONAL RULES")
-                setting("Smart trailing", "OFF")
-                setting("Smart VWAP exit", "OFF")
-                setting("Smart position sizing", "OFF")
-                setting("Partial take-profit", "OFF")
-                setting("Time stop", "OFF · 60 min configured")
-                setting("Gap-fade short", "OFF")
-                setting("Top-5 booster", "OFF")
-                setting("Stop-loss cooldown", "180 sec")
-                setting("Target cooldown", "60 sec")
-                setting("Max losses / symbol / day", "2")
-                setting("Consecutive symbol loss limit", "3")
-                setting("Consecutive industry loss limit", "4")
-                setting("Symbol loss cooldown", "30 min")
-                setting("Industry loss cooldown", "20 min")
+                heading("COMPLETE MAIN STRATEGY CONFIGURATION")
+                renderConfigAsset("strategy_main_config.json")
                 box.addView(label("AI INDUSTRY TRADER CONFIGURATION", 13, white, true).apply { setPadding(0, dp(18), 0, dp(5)) })
-                box.addView(label("Separate source: original_engine/Data/AI_Industry_Trader/Config.json. Its starting capital and loss limits differ from the main user defaults; they are not merged.", 10, muted, false).apply { setPadding(0, 0, 0, dp(8)) })
-                setting("AI trader starting capital", "₹1,00,000")
-                setting("AI trader maximum daily loss", "₹25,000")
-                setting("AI trader monthly brake stop", "₹8,000")
-                setting("AI trader swing crash stop", "15.0%")
+                box.addView(label("Separate original configuration; not merged with main strategy defaults.", 10, muted, false).apply { setPadding(0, 0, 0, dp(8)) })
+                renderConfigAsset("strategy_ai_industry_config.json")
+                box.addView(label("Configuration is generated from the original JSON files at build time and displayed read-only. Original Python engine remains authoritative. Values can change if source configuration changes; this screen is a packaged snapshot, not a live editable control surface.", 10, muted, false).apply { setPadding(0, dp(14), 0, 0) })
                 box.addView(label("Values above are the verified configuration snapshot from Build #29 diagnostics. The original Python engine remains authoritative and may hot-reload its config; this panel is a read-only snapshot, not an editable control surface. Runtime display and device behavior still require on-device validation.", 10, muted, false).apply { setPadding(0, dp(14), 0, 0) })
             }
             "P&L" -> {
