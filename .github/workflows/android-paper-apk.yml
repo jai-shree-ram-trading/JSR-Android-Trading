@@ -296,7 +296,8 @@ jobs:
 
   ui-smoke-test:
     needs: build
-    runs-on: ubuntu-24.04
+    # macOS provides native Hypervisor acceleration; Linux hosted runners repeatedly failed to create emulator-5554.
+    runs-on: macos-13
     timeout-minutes: 30
     steps:
       - name: Download the already-built APK
