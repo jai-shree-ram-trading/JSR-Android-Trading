@@ -154,6 +154,25 @@ jobs:
         working-directory: ${{ env.PROJECT_DIR }}
         run: gradle --no-daemon --stacktrace assembleDebug
 
+      - name: Diagnose packaged Python engine
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          echo "=== VERIFIER SOURCE ==="
+          if [ -f scripts/verify_apk_contents.py ]; then sed -n '1,260p' scripts/verify_apk_contents.py; else echo "Verifier not found"; fi
+          echo "=== CHAQUOPY GRADLE CONFIG ==="
+          sed -n '1,260p' app/build.gradle.kts
+          echo "=== APK PYTHON PAYLOAD ==="
+          python - <<'PY'
+          import glob, zipfile
+          apks = glob.glob("app/build/outputs/apk/debug/*.apk")
+          if not apks:
+              raise SystemExit("No debug APK found")
+          with zipfile.ZipFile(apks[0]) as z:
+              names = z.namelist()
+              matches = [n for n in names if any(x in n.lower() for x in ("breezetrading", "chaquopy", "original_engine"))]
+              print("\\n".join(matches) if matches else "NO MATCHING PYTHON ENGINE ENTRIES")
+          PY
+
       - name: Verify APK contents
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
