@@ -1,4 +1,4 @@
-"""Android-safe entry points for the original JSR engine.
+""""Android-safe entry points for the original JSR engine.
 
 Only allowlisted PAPER and HISTORICAL modes are exposed. No LIVE order path exists here.
 The engine remains authoritative; this adapter only invokes its existing CLI entry points.
@@ -25,6 +25,7 @@ _STATE = {
     "return_code": None,
 }
 _WORKER = None
+_BLOCKED_LIVE_ARGS = {"--orders", "--auto-live-market", "--auto-industry-live-market", "--i-understand-live"}
 
 
 def _iso_day(value: str) -> str:
@@ -34,13 +35,15 @@ def _iso_day(value: str) -> str:
 
 def _run_allowlisted(mode: str, args: list[str]) -> dict:
     global _WORKER
+    # Reject unsafe requests before touching engine files so this guard is
+    # independently testable and remains effective even if packaging is broken.
+    if any(x in _BLOCKED_LIVE_ARGS for x in args):
+        raise RuntimeError("LIVE execution arguments are blocked by the Android bridge.")
     with _LOCK:
         if _WORKER is not None and _WORKER.is_alive():
             raise RuntimeError("Another JSR engine task is already running.")
         if not _ENGINE_FILE.is_file():
             raise RuntimeError("Original BreezeTrading.py is missing from the packaged engine.")
-        if any(x in {"--orders", "--auto-live-market", "--auto-industry-live-market", "--i-understand-live"} for x in args):
-            raise RuntimeError("LIVE execution arguments are blocked by the Android bridge.")
         _STATE.update(status="STARTING", mode=mode, started_at=time.time(),
                       finished_at=None, message="Starting original JSR engine", return_code=None)
 
