@@ -8,7 +8,13 @@ if "import android.widget.HorizontalScrollView" not in s:
     s = s.replace("import android.widget.ScrollView", "import android.widget.ScrollView\nimport android.widget.HorizontalScrollView")
 
 dashboard = r'''    private fun buildDashboard() {
-        root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(bg) }
+        root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(bg)
+            fitsSystemWindows = true
+        }
+        window.statusBarColor = Color.rgb(11, 20, 34)
+        window.navigationBarColor = bg
         val top = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(18), dp(20), dp(16))
@@ -128,8 +134,24 @@ tab = r'''    private fun showTab(tab: String) {
             }
             "Strategy" -> {
                 box.addView(label("STRATEGY & RISK CONTROLS", 16, white, true))
-                box.addView(label("Historical / Live / Paper mode · Universe · Swing · Main Multiplier · Max Loss · Haircut · CNC Plan · Strategy Conditions", 12, cyan, true).apply { setPadding(0, dp(8), 0, 0) })
-                box.addView(label("Controls are shown as mobile navigation targets only. Existing strategy values must be read from the original configuration and validated before editable controls are enabled.", 12, muted, false).apply { setPadding(0, dp(8), 0, 0) })
+                box.addView(label("Original strategy settings · Read-only until source values are verified", 11, muted, false).apply { setPadding(0, dp(5), 0, dp(12)) })
+                val groups = listOf(
+                    "TRADING MODE" to listOf("Historical Mode", "PAPER Mode", "LIVE Mode"),
+                    "STRATEGY CONFIGURATION" to listOf("Trading Universe", "Swing Strategy", "Main Multiplier", "CNC Plan"),
+                    "RISK MANAGEMENT" to listOf("Maximum Loss", "Haircut"),
+                    "STRATEGY RULES" to listOf("Strategy Conditions")
+                )
+                groups.forEach { (heading, items) ->
+                    box.addView(label(heading, 10, cyan, true).apply { setPadding(0, dp(12), 0, dp(7)) })
+                    items.forEach { item ->
+                        val line = row().apply { setPadding(dp(11), dp(10), dp(11), dp(10)); setBackgroundColor(panel) }
+                        line.addView(label(item, 12, white, true), LinearLayout.LayoutParams(0, -2, 1f))
+                        line.addView(label("VALUE PENDING VERIFICATION", 9, Color.rgb(255, 190, 95), true))
+                        box.addView(line)
+                        box.addView(spaceH(5))
+                    }
+                }
+                box.addView(label("No strategy values are guessed or fabricated. Exact values and any additional conditions must be checked against the original Python configuration before this panel is marked complete or made editable.", 11, muted, false).apply { setPadding(0, dp(12), 0, 0) })
                 box.addView(label("Integration status: NOT YET VERIFIED", 10, Color.rgb(255, 190, 95), true).apply { setPadding(0, dp(12), 0, 0) })
             }
             "P&L" -> {
