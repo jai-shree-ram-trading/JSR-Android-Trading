@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - "JSR_ANDROID16_One_Go_Consolidated_Project.zip"
+      - "JSR_ANDROID16_One_Go_Consolidated_Project_CI_Checked_v2.zip"
       - "android-ui/MainActivity.kt"
       - "android-ui/paper_bridge.py"
       - "android-ui/original_engine_gate.py"
@@ -39,11 +40,19 @@ jobs:
 
       - name: Extract Android project
         run: |
-          unzip -q JSR_ANDROID16_One_Go_Consolidated_Project.zip -d "$RUNNER_TEMP/jsr"
+          mkdir -p "$RUNNER_TEMP/jsr"
+          if [ -f JSR_ANDROID16_One_Go_Consolidated_Project_CI_Checked_v2.zip ]; then
+            unzip -q JSR_ANDROID16_One_Go_Consolidated_Project_CI_Checked_v2.zip -d "$RUNNER_TEMP/jsr"
+            echo "PROJECT_VARIANT=v2" >> "$GITHUB_ENV"
+          else
+            unzip -q JSR_ANDROID16_One_Go_Consolidated_Project.zip -d "$RUNNER_TEMP/jsr"
+            echo "PROJECT_VARIANT=legacy" >> "$GITHUB_ENV"
+          fi
           test -f "$RUNNER_TEMP/jsr/JSR_Android16_Chaquopy_PAPER/settings.gradle.kts"
           echo "PROJECT_DIR=$RUNNER_TEMP/jsr/JSR_Android16_Chaquopy_PAPER" >> "$GITHUB_ENV"
 
-      - name: Install mobile dashboard UI
+      - name: Install mobile dashboard UI (legacy archive only)
+        if: env.PROJECT_VARIANT == 'legacy'
         run: |
           cp android-ui/MainActivity.kt "$RUNNER_TEMP/jsr/JSR_Android16_Chaquopy_PAPER/app/src/main/java/com/jsr/trading/MainActivity.kt"
           cp android-ui/paper_bridge.py "$RUNNER_TEMP/jsr/JSR_Android16_Chaquopy_PAPER/app/src/main/python/android_bridge/paper_bridge.py"
@@ -79,6 +88,11 @@ jobs:
       - name: Build debug APK
         working-directory: ${{ env.PROJECT_DIR }}
         run: gradle --no-daemon --stacktrace assembleDebug
+
+      - name: Verify APK contents (V2)
+        if: env.PROJECT_VARIANT == 'v2'
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: python scripts/verify_apk_contents.py app/build/outputs/apk/debug/*.apk
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
