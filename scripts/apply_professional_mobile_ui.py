@@ -131,6 +131,10 @@ dashboard = r'''    private fun buildDashboard() {
         val controls = card()
         controls.addView(label("Run and monitor your existing PAPER engine.", 12, muted, false).apply { setPadding(0, 0, 0, dp(10)) })
         controls.addView(actionButton("START PAPER MONITOR", cyan) { startPaperMonitor() })
+        controls.addView(actionButton("LIVE MARKET · PAPER SIMULATION", cyan) { startBridgePaper() })
+        controls.addView(actionButton("HISTORICAL REPLAY · DATE RANGE", panel) { showHistoricalReplayDialog() })
+        controls.addView(actionButton("HISTORICAL BACKTEST · 5 DAY HOLD", panel) { startBridgeBacktest() })
+        controls.addView(actionButton("ENGINE BRIDGE STATUS", panel) { refreshBridgeStatus() })
         controls.addView(actionButton("AUTO-START · WEEKDAYS 9:00 AM", panel) { enableSchedule() })
         controls.addView(actionButton("BREEZE CONNECTION & SECURE CREDENTIALS", panel) { showCredentialDialog() })
         controls.addView(actionButton("RUN OFFLINE ORDER SIMULATION", panel) { runPythonAction("offline_order_simulation") })
@@ -144,7 +148,54 @@ dashboard = r'''    private fun buildDashboard() {
         setContentView(root)
     }'''
 
-tab = r'''    private fun renderConfigAsset(target: LinearLayout, assetName: String) {
+tab = r'''
+    private fun bridgeModule() = Python.getInstance().getModule("android_bridge.mobile_engine_bridge")
+
+    private fun bridgeMessage(action: String, vararg args: String): String {
+        val module = bridgeModule()
+        return when (action) {
+            "paper" -> module.callAttr("start_live_market_paper", args.firstOrNull() ?: "NSE50").toString()
+            "backtest" -> module.callAttr("start_historical_backtest", (args.firstOrNull() ?: "5").toInt()).toString()
+            "replay" -> module.callAttr("start_historical_replay", args[0], args[1], "NSE50", "1minute").toString()
+            else -> module.callAttr("get_status").toString()
+        }
+    }
+
+    private fun showBridgeResult(title: String, result: String) {
+        android.app.AlertDialog.Builder(this).setTitle(title).setMessage(result)
+            .setPositiveButton("OK", null).show()
+    }
+
+    private fun startBridgePaper() {
+        try { showBridgeResult("Live market · PAPER only", bridgeMessage("paper", "NSE50")) }
+        catch (e: Exception) { showBridgeResult("PAPER start rejected", e.message ?: "Unknown error") }
+    }
+
+    private fun startBridgeBacktest() {
+        try { showBridgeResult("Historical backtest", bridgeMessage("backtest", "5")) }
+        catch (e: Exception) { showBridgeResult("Backtest start rejected", e.message ?: "Unknown error") }
+    }
+
+    private fun showHistoricalReplayDialog() {
+        val wrap = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(8), dp(18), 0) }
+        val start = EditText(this).apply { hint = "Start date YYYY-MM-DD"; setSingleLine(true); setText("2025-01-01") }
+        val end = EditText(this).apply { hint = "End date YYYY-MM-DD"; setSingleLine(true); setText("2025-01-31") }
+        wrap.addView(start); wrap.addView(end)
+        android.app.AlertDialog.Builder(this).setTitle("Historical replay · NSE50")
+            .setView(wrap)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Run replay") { _, _ ->
+                try { showBridgeResult("Historical replay started", bridgeMessage("replay", start.text.toString().trim(), end.text.toString().trim())) }
+                catch (e: Exception) { showBridgeResult("Replay start rejected", e.message ?: "Use YYYY-MM-DD dates.") }
+            }.show()
+    }
+
+    private fun refreshBridgeStatus() {
+        try { showBridgeResult("Original engine bridge status", bridgeMessage("status")) }
+        catch (e: Exception) { showBridgeResult("Bridge status unavailable", e.message ?: "Unknown error") }
+    }
+
+    private fun renderConfigAsset(target: LinearLayout, assetName: String) {
         try {
             val raw = assets.open(assetName).bufferedReader(Charsets.UTF_8).use { it.readText() }
             val entries = org.json.JSONArray(raw)
