@@ -41,6 +41,10 @@ jobs:
           test -f "$RUNNER_TEMP/jsr/JSR_Android16_Chaquopy_PAPER/settings.gradle.kts"
           echo "PROJECT_DIR=$RUNNER_TEMP/jsr/JSR_Android16_Chaquopy_PAPER" >> "$GITHUB_ENV"
 
+      - name: Apply professional mobile dashboard UI
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: python "$GITHUB_WORKSPACE/scripts/apply_professional_mobile_ui.py"
+
       - name: Inspect Android app integration points
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
