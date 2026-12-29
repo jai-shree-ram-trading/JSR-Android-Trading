@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - "JSR_ANDROID16_One_Go_Consolidated_Project.zip"
+      - "android-ui/MainActivity.kt"
       - ".github/workflows/android-paper-apk.yml"
   workflow_dispatch:
 
@@ -40,6 +41,10 @@ jobs:
           test -f "$RUNNER_TEMP/jsr/JSR_Android16_Chaquopy_PAPER/settings.gradle.kts"
           echo "PROJECT_DIR=$RUNNER_TEMP/jsr/JSR_Android16_Chaquopy_PAPER" >> "$GITHUB_ENV"
 
+      - name: Install mobile dashboard UI
+        run: |
+          cp android-ui/MainActivity.kt "$RUNNER_TEMP/jsr/JSR_Android16_Chaquopy_PAPER/app/src/main/java/com/jsr/trading/MainActivity.kt"
+
       - name: Align Java and Kotlin JVM targets
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
@@ -74,7 +79,7 @@ jobs:
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: JSR-Android16-PAPER-debug
+          name: JSR-Android16-PAPER-dashboard-debug
           path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14
