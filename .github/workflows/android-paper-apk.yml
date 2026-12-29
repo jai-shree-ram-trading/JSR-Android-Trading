@@ -5,6 +5,7 @@ on:
     paths:
       - "JSR_ANDROID16_One_Go_Consolidated_Project_CI_Checked_v3_numpy1262.zip"
       - ".github/workflows/android-paper-apk.yml"
+      - "scripts/**/*.py"
   workflow_dispatch:
 
 permissions:
@@ -154,7 +155,6 @@ jobs:
         run: gradle --no-daemon --stacktrace assembleDebug
 
       - name: Verify APK contents
-        if: hashFiles('**/scripts/verify_apk_contents.py') != ''
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
           if [ -f scripts/verify_apk_contents.py ]; then
