@@ -47,6 +47,11 @@ jobs:
         working-directory: ${{ env.PROJECT_DIR }}
         run: python "$GITHUB_WORKSPACE/scripts/apply_professional_mobile_ui.py"
 
+      - name: Test PAPER configuration safety bridge
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          python -m unittest discover -s "$GITHUB_WORKSPACE/scripts/tests" -p 'test_*.py' -v
+
       - name: Install Shri Ram launcher icon
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
