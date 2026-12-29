@@ -57,6 +57,17 @@ jobs:
           echo "=== PYTHON ENTRYPOINTS ==="
           find app/src/main/python -maxdepth 3 -type f -print 2>/dev/null | sort
 
+      - name: Audit original strategy configuration and launcher icon
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          echo "=== STRATEGY CONFIG CANDIDATES ==="
+          grep -R -n -i -E 'max.?loss|haircut|multiplier|swing|trading.?universe|historical.?mode|paper.?mode|cnc|strategy.?condition|entry.?condition|exit.?condition|stop.?loss|target' app/src/main/python/original_engine --include='*.py' --include='*.json' --include='*.yaml' --include='*.yml' --include='*.toml' --include='*.ini' --include='*.cfg' | head -n 500 || true
+          echo "=== CONFIG FILES ==="
+          find app/src/main/python/original_engine -type f | grep -Ei 'config|setting|param|strategy|rule' | sort || true
+          echo "=== LAUNCHER ICON MANIFEST ==="
+          grep -n -E 'application|activity|icon|roundIcon' app/src/main/AndroidManifest.xml || true
+          echo "=== AVAILABLE RAM LALLA / LAUNCHER ASSETS ==="
+          find app/src/main -type f | grep -Ei 'ram.?lalla|ic_launcher|mipmap|drawable' | sort || true
       - name: Verify Android-compatible NumPy pin
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
