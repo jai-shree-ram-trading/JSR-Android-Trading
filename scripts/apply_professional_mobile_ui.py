@@ -11,80 +11,90 @@ dashboard = r'''    private fun buildDashboard() {
         root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(bg) }
         val top = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(18), dp(20), dp(14))
-            setBackgroundColor(Color.rgb(14, 24, 39))
+            setPadding(dp(20), dp(18), dp(20), dp(16))
+            setBackgroundColor(Color.rgb(11, 20, 34))
         }
-        top.addView(label("JAI SHREE RAM  ·  JSR TRADING", 12, cyan, true))
-        top.addView(label("Markets & Portfolio", 25, white, true).apply { setPadding(0, dp(5), 0, dp(3)) })
-        top.addView(label("ANDROID EDITION  /  PAPER ACCOUNT", 10, muted, true))
+        val brandRow = row()
+        brandRow.addView(label("JSR", 17, cyan, true), LinearLayout.LayoutParams(0, -2, 1f))
+        brandRow.addView(label("● PAPER ACCOUNT", 10, Color.rgb(102, 224, 196), true))
+        top.addView(brandRow)
+        top.addView(label("Markets at a glance", 25, white, true).apply { setPadding(0, dp(9), 0, dp(2)) })
+        top.addView(label("JAI SHREE RAM TRADING  /  ANDROID", 10, muted, true))
         val mode = row().apply { setPadding(0, dp(13), 0, 0) }
-        mode.addView(label("● PAPER MODE", 11, cyan, true), LinearLayout.LayoutParams(0, -2, 1f))
-        mode.addView(label("LIVE ORDERS LOCKED", 10, Color.rgb(255, 190, 95), true))
+        mode.addView(label("Paper trading workspace", 12, white, true), LinearLayout.LayoutParams(0, -2, 1f))
+        mode.addView(label("LIVE LOCKED", 10, Color.rgb(255, 190, 95), true))
         top.addView(mode)
         root.addView(top)
 
         val scroll = ScrollView(this).apply { isFillViewport = true }
-        val page = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(12), dp(16), dp(26)) }
+        val page = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(14), dp(16), dp(26)) }
+
         val statusCard = card()
-        statusCard.addView(label("CONNECTION STATUS", 10, cyan, true))
-        statusText = label("Broker: Not connected  ·  Market feed: Not verified", 12, muted, false).apply { setPadding(0, dp(7), 0, 0) }
+        val statusHead = row()
+        statusHead.addView(label("ACCOUNT CONNECTION", 10, cyan, true), LinearLayout.LayoutParams(0, -2, 1f))
+        statusHead.addView(label("● STATUS", 9, muted, true))
+        statusCard.addView(statusHead)
+        statusText = label("Broker not connected  ·  Market feed not verified", 12, white, true).apply { setPadding(0, dp(8), 0, 0) }
         statusCard.addView(statusText)
         page.addView(statusCard)
 
-        page.addView(sectionTitle("ACCOUNT SUMMARY"))
+        page.addView(sectionTitle("YOUR ACCOUNT"))
+        val summary = card()
+        summary.addView(label("TOTAL PORTFOLIO VALUE", 10, muted, true))
+        summary.addView(label("—", 30, white, true).apply { setPadding(0, dp(3), 0, 0) })
+        summary.addView(label("Connect your verified account to view live holdings and balances.", 11, muted, false).apply { setPadding(0, dp(3), 0, dp(13)) })
         val metrics = row()
-        metrics.addView(metric("PORTFOLIO VALUE", "—", "Awaiting verified data"), weightParams())
-        metrics.addView(spaceW(9))
-        metrics.addView(metric("DAY P&L", "—", "Awaiting verified data"), weightParams())
-        page.addView(metrics)
-        val metrics2 = row().apply { setPadding(0, dp(8), 0, 0) }
-        metrics2.addView(metric("AVAILABLE CASH", "—", "Not connected"), weightParams())
-        metrics2.addView(spaceW(9))
-        metrics2.addView(metric("OPEN POSITIONS", "—", "Not loaded"), weightParams())
-        page.addView(metrics2)
+        metrics.addView(metric("DAY P&L", "—", "Not connected"), weightParams())
+        metrics.addView(spaceW(8))
+        metrics.addView(metric("AVAILABLE CASH", "—", "Not loaded"), weightParams())
+        summary.addView(metrics)
+        page.addView(summary)
 
-        page.addView(sectionTitle("INDICES · MARKET WATCH"))
+        page.addView(sectionTitle("MARKET WATCH"))
         val market = card()
         val nifty = row()
-        nifty.addView(label("NIFTY 50", 15, white, true), LinearLayout.LayoutParams(0, -2, 1f))
-        nifty.addView(label("—", 17, muted, true))
+        nifty.addView(label("NIFTY 50", 14, white, true), LinearLayout.LayoutParams(0, -2, 1f))
+        nifty.addView(label("—", 16, muted, true))
         market.addView(nifty)
         val bank = row().apply { setPadding(0, dp(13), 0, 0) }
-        bank.addView(label("BANK NIFTY", 15, white, true), LinearLayout.LayoutParams(0, -2, 1f))
-        bank.addView(label("—", 17, muted, true))
+        bank.addView(label("BANK NIFTY", 14, white, true), LinearLayout.LayoutParams(0, -2, 1f))
+        bank.addView(label("—", 16, muted, true))
         market.addView(bank)
-        market.addView(label("Live quotes appear only after a verified market-data connection.", 10, muted, false).apply { setPadding(0, dp(12), 0, 0) })
+        market.addView(label("Quotes will appear after a verified market-data connection.", 10, muted, false).apply { setPadding(0, dp(12), 0, 0) })
         page.addView(market)
 
-        page.addView(sectionTitle("TRADING"))
-        val tabScroller = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
+        page.addView(sectionTitle("WORKSPACE"))
+        val tabScroller = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; clipToPadding = false }
         val tabs = row()
         listOf("Portfolio", "Watchlist", "Orders", "AI Trader", "Research", "Strategy", "P&L").forEach { tab ->
-            val b = Button(this).apply {
-                text = tab; textSize = 10f; isAllCaps = false
-                setTextColor(if (selectedTab == tab) bg else white)
+            val chip = label(tab, 11, if (selectedTab == tab) bg else white, true).apply {
+                gravity = android.view.Gravity.CENTER
+                setPadding(dp(15), dp(11), dp(15), dp(11))
                 setBackgroundColor(if (selectedTab == tab) cyan else panel)
                 setOnClickListener { selectedTab = tab; showTab(tab); buildDashboard() }
             }
-            tabs.addView(b, LinearLayout.LayoutParams(dp(112), dp(46)).apply { marginEnd = dp(7) })
+            tabs.addView(chip, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(7) })
         }
         tabScroller.addView(tabs)
         page.addView(tabScroller)
-        content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(10), 0, 0) }
         page.addView(content)
         showTab(selectedTab)
 
-        page.addView(sectionTitle("PAPER ENGINE CONTROLS"))
-        page.addView(actionButton("START PAPER MONITOR", cyan) { startPaperMonitor() })
-        page.addView(actionButton("WEEKDAY AUTO-START · 9:00 AM", panel) { enableSchedule() })
-        page.addView(actionButton("BREEZE DATA CONNECTION / SECURE CREDENTIALS", panel) { showCredentialDialog() })
-        page.addView(actionButton("RUN OFFLINE ORDER SIMULATION", panel) { runPythonAction("offline_order_simulation") })
-        page.addView(actionButton("CHECK ENGINE & BRIDGE STATUS", panel) { runPythonAction("status") })
-        page.addView(actionButton("ANDROID DEPENDENCY DIAGNOSTICS", panel) { runPythonAction("android_runtime_probe") })
-        page.addView(actionButton("STOP PAPER MONITOR", Color.rgb(91, 43, 52)) { confirmStop() })
-        page.addView(label("Data integrity: no sample prices, fabricated holdings or estimated P&L are displayed. Existing Python engine remains the source of trading logic. Live order execution is disabled in this build.", 11, muted, false).apply { setPadding(dp(2), dp(16), dp(2), 0) })
+        page.addView(sectionTitle("PAPER ENGINE"))
+        val controls = card()
+        controls.addView(label("Run and monitor your existing PAPER engine.", 12, muted, false).apply { setPadding(0, 0, 0, dp(10)) })
+        controls.addView(actionButton("START PAPER MONITOR", cyan) { startPaperMonitor() })
+        controls.addView(actionButton("AUTO-START · WEEKDAYS 9:00 AM", panel) { enableSchedule() })
+        controls.addView(actionButton("BREEZE CONNECTION & SECURE CREDENTIALS", panel) { showCredentialDialog() })
+        controls.addView(actionButton("RUN OFFLINE ORDER SIMULATION", panel) { runPythonAction("offline_order_simulation") })
+        controls.addView(actionButton("CHECK ENGINE STATUS", panel) { runPythonAction("status") })
+        controls.addView(actionButton("ANDROID DIAGNOSTICS", panel) { runPythonAction("android_runtime_probe") })
+        controls.addView(actionButton("STOP PAPER MONITOR", Color.rgb(91, 43, 52)) { confirmStop() })
+        page.addView(controls)
+        page.addView(label("DATA INTEGRITY  ·  No sample prices, fabricated holdings or estimated P&L. Existing Python engine remains the source of trading logic. Live orders are disabled.", 10, muted, false).apply { setPadding(dp(3), dp(14), dp(3), 0) })
         scroll.addView(page)
-        root.addView(scroll)
+        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
     }'''
 
