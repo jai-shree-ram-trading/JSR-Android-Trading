@@ -238,5 +238,135 @@ def replace_function(source, name, replacement):
 
 s = replace_function(s, "buildDashboard", dashboard)
 s = replace_function(s, "showTab", tab)
+
+# Add a PAPER-only editable configuration editor backed by the original JSON files.
+bridge = Path("app/src/main/python/android_bridge/config_bridge.py")
+bridge.parent.mkdir(parents=True, exist_ok=True)
+bridge.write_text(r'''import json
+import math
+import os
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent / "original_engine"
+FILES = {
+    "main": ROOT / "app_modules" / "user_default_config.json",
+    "ai_industry": ROOT / "Data" / "AI_Industry_Trader" / "Config.json",
+}
+def _path(profile):
+    if profile not in FILES: raise ValueError("Unknown configuration profile")
+    return FILES[profile]
+def load_config(profile):
+    return json.dumps(json.loads(_path(profile).read_text(encoding="utf-8")), ensure_ascii=False, indent=2)
+def save_config(profile, proposed):
+    path = _path(profile)
+    old = json.loads(path.read_text(encoding="utf-8"))
+    new = json.loads(proposed)
+    if not isinstance(new, dict): raise ValueError("Configuration must be a JSON object")
+    if set(new) != set(old): raise ValueError("Keys cannot be added or removed")
+    for key, value in new.items():
+        original = old[key]
+        if type(value) is not type(original): raise ValueError("Wrong value type: " + key)
+        if isinstance(value, float) and not math.isfinite(value): raise ValueError("Non-finite number: " + key)
+        if key in ("live_enabled",) and value is not False: raise ValueError("LIVE mode is locked")
+        if key in ("paper_enabled",) and value is not True: raise ValueError("PAPER mode must remain enabled")
+    fd, tmp = tempfile.mkstemp(prefix=path.name, suffix=".tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as out:
+            json.dump(new, out, ensure_ascii=False, indent=2); out.flush(); os.fsync(out.fileno())
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp): os.unlink(tmp)
+    return load_config(profile)
+def reset_config(profile):
+    path = _path(profile)
+    defaults = path.with_name(path.name + ".android_defaults")
+    if not defaults.is_file(): raise ValueError("Packaged original defaults unavailable")
+    path.write_text(defaults.read_text(encoding="utf-8"), encoding="utf-8")
+    return load_config(profile)
+''', encoding="utf-8")
+# Keep a separate immutable copy of each source config for Reset.
+for rel in ("app_modules/user_default_config.json", "Data/AI_Industry_Trader/Config.json"):
+    original = engine / rel
+    if original.is_file():
+        (original.with_name(original.name + ".android_defaults")).write_text(original.read_text(encoding="utf-8"), encoding="utf-8")
+
+# Replace the read-only Strategy branch with a JSON editor for both independent profiles.
+old_start = '            "Strategy" -> {'
+old_end = '            "P&L" -> {'
+a = s.index(old_start, s.index('private fun showTab'))
+b = s.index(old_end, a)
+editable_branch = r'''            "Strategy" -> {
+                box.addView(label("EDIT ORIGINAL STRATEGY SETTINGS", 16, white, true))
+                box.addView(label("Main Strategy and AI Industry Trader remain separate. Save validates types and keeps LIVE locked.", 11, muted, false).apply { setPadding(0, dp(6), 0, dp(10)) })
+                renderEditableConfig(box)
+            }
+'''
+s = s[:a] + editable_branch + s[b:]
+
+helpers = r'''
+    private var configProfile = "main"
+    private var configEditor: android.widget.EditText? = null
+
+    private fun configCall(action: String, profile: String, data: String? = null): String {
+        val module = Python.getInstance().getModule("android_bridge.config_bridge")
+        return when (action) {
+            "load" -> module.callAttr("load_config", profile).toString()
+            "save" -> module.callAttr("save_config", profile, data ?: "{}").toString()
+            else -> module.callAttr("reset_config", profile).toString()
+        }
+    }
+
+    private fun renderEditableConfig(target: LinearLayout) {
+        val profileRow = row()
+        listOf("Main Strategy" to "main", "AI Industry Trader" to "ai_industry").forEach { (title, key) ->
+            profileRow.addView(actionButton(title, if (configProfile == key) cyan else panel) {
+                configProfile = key
+                renderEditableConfig(target)
+            }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(6) })
+        }
+        target.addView(profileRow)
+        val editor = android.widget.EditText(this).apply {
+            setTextColor(white); setHintTextColor(muted); textSize = 12f
+            typeface = android.graphics.Typeface.MONOSPACE
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            setBackgroundColor(panel)
+            minLines = 14; gravity = android.view.Gravity.TOP
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        }
+        try { editor.setText(configCall("load", configProfile)) }
+        catch (e: Exception) { editor.setText("Load failed: " + e.message) }
+        configEditor = editor
+        target.addView(editor, LinearLayout.LayoutParams(-1, dp(430)).apply { topMargin = dp(8) })
+        target.addView(actionButton("SAVE CHANGES", cyan) {
+            try {
+                val parsed = org.json.JSONObject(editor.text.toString())
+                if (parsed.has("live_enabled") && parsed.optBoolean("live_enabled")) throw IllegalArgumentException("LIVE mode is locked.")
+                if (parsed.has("paper_enabled") && !parsed.optBoolean("paper_enabled")) throw IllegalArgumentException("PAPER mode must remain enabled.")
+                val saved = configCall("save", configProfile, parsed.toString(2))
+                editor.setText(saved)
+                android.widget.Toast.makeText(this, "Saved to original " + configProfile + " JSON", android.widget.Toast.LENGTH_LONG).show()
+            } catch (e: Exception) {
+                android.widget.Toast.makeText(this, "Save rejected: " + e.message, android.widget.Toast.LENGTH_LONG).show()
+            }
+        })
+        target.addView(actionButton("RESET TO ORIGINAL DEFAULTS", panel) {
+            android.app.AlertDialog.Builder(this)
+                .setTitle("Reset original defaults?")
+                .setMessage("This replaces the selected profile with its packaged original defaults.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Reset") { _, _ ->
+                    try { editor.setText(configCall("reset", configProfile)); android.widget.Toast.makeText(this, "Original defaults restored", android.widget.Toast.LENGTH_LONG).show() }
+                    catch (e: Exception) { android.widget.Toast.makeText(this, "Reset failed: " + e.message, android.widget.Toast.LENGTH_LONG).show() }
+                }.show()
+        })
+    }
+'''
+anchor = '    private fun showTab(tab: String) {'
+if anchor not in s: raise SystemExit("Kotlin showTab anchor missing")
+s = s.replace(anchor, helpers + "\n" + anchor, 1)
+p.write_text(s)
+print("Added editable Main/AI JSON settings screen and PAPER-only save/reset bridge.")
+
 p.write_text(s)
 print("Applied JSR professional dashboard UI while preserving bridge, credentials, monitor and scheduling functions.")
