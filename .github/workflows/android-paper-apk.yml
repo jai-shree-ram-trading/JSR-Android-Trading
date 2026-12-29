@@ -40,6 +40,30 @@ jobs:
           test -f "$RUNNER_TEMP/jsr/JSR_Android16_Chaquopy_PAPER/settings.gradle.kts"
           echo "PROJECT_DIR=$RUNNER_TEMP/jsr/JSR_Android16_Chaquopy_PAPER" >> "$GITHUB_ENV"
 
+      - name: Align Java and Kotlin JVM targets
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          p = Path("app/build.gradle.kts")
+          s = p.read_text()
+          marker = 'android {\n'
+          addition = '''android {
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_21
+                  targetCompatibility = JavaVersion.VERSION_21
+              }
+          }
+
+          tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
+              kotlinOptions.jvmTarget = "21"
+          }
+          '''
+          if "sourceCompatibility = JavaVersion.VERSION_21" not in s:
+              s = s.replace(marker, addition, 1)
+              p.write_text(s)
+          PY
+
       - name: Build debug APK
         working-directory: ${{ env.PROJECT_DIR }}
         run: gradle --no-daemon --stacktrace assembleDebug
