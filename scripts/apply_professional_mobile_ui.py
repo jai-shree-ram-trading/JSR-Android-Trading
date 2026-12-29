@@ -256,6 +256,23 @@ FILES = {
 def _path(profile):
     if profile not in FILES: raise ValueError("Unknown configuration profile")
     return FILES[profile]
+def _atomic_write(path, content):
+    fd, tmp = tempfile.mkstemp(prefix=path.name, suffix=".tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as out:
+            out.write(content); out.flush(); os.fsync(out.fileno())
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp): os.unlink(tmp)
+
+def _check_finite(value, key="configuration"):
+    if isinstance(value, float) and not math.isfinite(value):
+        raise ValueError("Non-finite number: " + key)
+    if isinstance(value, dict):
+        for child_key, child in value.items(): _check_finite(child, str(child_key))
+    elif isinstance(value, list):
+        for index, child in enumerate(value): _check_finite(child, key + "[" + str(index) + "]")
+
 def load_config(profile):
     return json.dumps(json.loads(_path(profile).read_text(encoding="utf-8")), ensure_ascii=False, indent=2)
 def save_config(profile, proposed):
@@ -267,22 +284,18 @@ def save_config(profile, proposed):
     for key, value in new.items():
         original = old[key]
         if type(value) is not type(original): raise ValueError("Wrong value type: " + key)
-        if isinstance(value, float) and not math.isfinite(value): raise ValueError("Non-finite number: " + key)
         if key in ("live_enabled",) and value is not False: raise ValueError("LIVE mode is locked")
         if key in ("paper_enabled",) and value is not True: raise ValueError("PAPER mode must remain enabled")
-    fd, tmp = tempfile.mkstemp(prefix=path.name, suffix=".tmp", dir=str(path.parent))
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as out:
-            json.dump(new, out, ensure_ascii=False, indent=2); out.flush(); os.fsync(out.fileno())
-        os.replace(tmp, path)
-    finally:
-        if os.path.exists(tmp): os.unlink(tmp)
+    _check_finite(new)
+    _atomic_write(path, json.dumps(new, ensure_ascii=False, indent=2))
     return load_config(profile)
 def reset_config(profile):
     path = _path(profile)
     defaults = path.with_name(path.name + ".android_defaults")
     if not defaults.is_file(): raise ValueError("Packaged original defaults unavailable")
-    path.write_text(defaults.read_text(encoding="utf-8"), encoding="utf-8")
+    default_text = defaults.read_text(encoding="utf-8")
+    json.loads(default_text)
+    _atomic_write(path, default_text)
     return load_config(profile)
 ''', encoding="utf-8")
 # Keep a separate immutable copy of each source config for Reset.
