@@ -95,6 +95,7 @@ class MainActivity : Activity() {
         page.addView(actionButton("BREEZE CONNECTION / CREDENTIALS", panel) { showCredentialDialog() })
         page.addView(actionButton("RUN OFFLINE ORDER SIMULATION", panel) { runPythonAction("offline_order_simulation") })
         page.addView(actionButton("CHECK APP & BRIDGE STATUS", panel) { runPythonAction("status") })
+        page.addView(actionButton("CHECK ORIGINAL ENGINE READINESS", panel) { runPythonAction("original_engine_preflight") })
         page.addView(actionButton("ANDROID DEPENDENCY DIAGNOSTICS", panel) { runPythonAction("android_runtime_probe") })
         page.addView(actionButton("STOP PAPER MONITOR", Color.rgb(91, 43, 52)) { confirmStop() })
         page.addView(label("Safety: PAPER only. No broker order can be submitted from this build. Account figures are blank until a verified data adapter is connected.", 11, muted, false).apply { setPadding(dp(2), dp(16), dp(2), 0) })
