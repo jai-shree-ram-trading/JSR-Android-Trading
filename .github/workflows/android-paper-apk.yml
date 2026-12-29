@@ -1,0 +1,98 @@
+name: Android PAPER APK build
+
+on:
+  push:
+    paths:
+      - "JSR_ANDROID16_One_Go_Consolidated_Project_CI_Checked_v3_numpy1262.zip"
+      - ".github/workflows/android-paper-apk.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Python 3.10 for Chaquopy
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+
+      - name: Extract Android project
+        run: |
+          mkdir -p "$RUNNER_TEMP/jsr"
+          unzip -q JSR_ANDROID16_One_Go_Consolidated_Project_CI_Checked_v3_numpy1262.zip -d "$RUNNER_TEMP/jsr"
+          test -f "$RUNNER_TEMP/jsr/JSR_Android16_Chaquopy_PAPER/settings.gradle.kts"
+          echo "PROJECT_DIR=$RUNNER_TEMP/jsr/JSR_Android16_Chaquopy_PAPER" >> "$GITHUB_ENV"
+
+      - name: Verify Android-compatible NumPy pin
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          grep -R -n -E 'numpy[[:space:]]*([=<>!~]=?)[[:space:]]*2\.1\.3' app/src/main/python app 2>/dev/null && {
+            echo "Found incompatible numpy==2.1.3 pin in Android Python sources."
+            exit 1
+          } || true
+          grep -R -n 'numpy' app/src/main/python app/build.gradle.kts 2>/dev/null || true
+
+      - name: Align Java and Kotlin JVM targets
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          p = Path("app/build.gradle.kts")
+          s = p.read_text()
+          marker = "android {\n"
+          compile_options = """android {
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_21
+                  targetCompatibility = JavaVersion.VERSION_21
+              }
+          """
+          if "sourceCompatibility = JavaVersion.VERSION_21" not in s:
+              if marker not in s:
+                  raise SystemExit("Could not find android block in app/build.gradle.kts")
+              s = s.replace(marker, compile_options, 1)
+              s += """
+
+          tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
+              kotlinOptions.jvmTarget = "21"
+          }
+          """
+              p.write_text(s)
+          PY
+
+      - name: Build debug APK
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: gradle --no-daemon --stacktrace assembleDebug
+
+      - name: Verify APK contents
+        if: hashFiles('**/scripts/verify_apk_contents.py') != ''
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          if [ -f scripts/verify_apk_contents.py ]; then
+            python scripts/verify_apk_contents.py app/build/outputs/apk/debug/*.apk
+          fi
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: JSR-Android16-PAPER-debug
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
