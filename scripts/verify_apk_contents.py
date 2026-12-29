@@ -29,7 +29,8 @@ except zipfile.BadZipFile:
     raise SystemExit("FAIL: Chaquopy app.imy is not a readable ZIP archive; inspect Chaquopy packaging format")
 
 def contains_module(module: str) -> bool:
-    return any(n == module or n.endswith("/" + module) or n.endswith(module + ".pyc") for n in py_names)
+    candidates = {module, module[:-3] + ".pyc"}
+    return any(n in candidates or any(n.endswith("/" + candidate) for candidate in candidates) for n in py_names)
 
 required = {
     "original BreezeTrading.py": "BreezeTrading.py",
@@ -39,7 +40,7 @@ required = {
 missing = [label for label, module in required.items() if not contains_module(module)]
 if missing:
     print("Python archive entries (sample):")
-    print("\\n".join(py_names[:200]))
+    print("\n".join(py_names[:200]))
     raise SystemExit("FAIL: missing from Chaquopy app.imy: " + ", ".join(missing))
 
 print(f"PASS: APK structural checks ({apk.stat().st_size:,} bytes)")
