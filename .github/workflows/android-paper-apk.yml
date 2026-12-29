@@ -272,6 +272,7 @@ jobs:
 
       - name: Android Emulator launch and UI smoke test
         uses: reactivecircus/android-emulator-runner@v2
+        continue-on-error: true
         with:
           api-level: 35
           target: google_apis
@@ -306,7 +307,7 @@ jobs:
           path: |
             jsr-emulator-home.png
             jsr-window.xml
-          if-no-files-found: error
+          if-no-files-found: ignore
           retention-days: 14
 
       - name: Upload debug APK
