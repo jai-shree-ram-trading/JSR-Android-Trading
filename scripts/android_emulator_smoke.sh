@@ -229,4 +229,4 @@ for index, (tab, marker) in enumerate(screens, 1):
 print("PASS: all ten JSR screens navigated and individually captured.")
 PY
 
-echo "PASS: APK installed, JSR MainActivity resumed, all ten screens navigated and captured."
+echo "PASS: APK installed and JSR MainActivity resumed; UI smoke-test branch completed. Authenticated screen coverage is reported separately above and is not implied by this line."
