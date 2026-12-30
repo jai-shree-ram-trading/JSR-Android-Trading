@@ -54,11 +54,18 @@ done
 
 echo "=== LAUNCH JSR APP ==="
 adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1
-sleep 25
-
-ACTIVITY_STATE="$(adb shell dumpsys activity activities | grep -E 'ResumedActivity|topResumedActivity|mResumedActivity' | grep -F "$PKG" || true)"
-echo "$ACTIVITY_STATE"
-[[ -n "$ACTIVITY_STATE" ]] || { echo "FAIL: JSR activity is not resumed."; exit 1; }
+ACTIVITY_STATE=""
+for attempt in $(seq 1 12); do
+  sleep 5
+  ACTIVITY_STATE="$(adb shell dumpsys activity activities | grep -E 'ResumedActivity|topResumedActivity|mResumedActivity' | grep -F "$PKG" || true)"
+  if [[ -n "$ACTIVITY_STATE" ]]; then
+    echo "Resumed check $attempt/12: PASS"
+    echo "$ACTIVITY_STATE"
+    break
+  fi
+  echo "Resumed check $attempt/12: waiting for $PKG MainActivity..."
+done
+[[ -n "$ACTIVITY_STATE" ]] || { echo "FAIL: JSR activity is not resumed after 60s."; exit 1; }
 
 # The hosted x86 emulator can intermittently hang Android SystemUI even while
 # the app's MainActivity remains resumed. Capture evidence first, then poll
@@ -135,7 +142,7 @@ def find_text(target):
     for node in root.iter("node"):
         if node.attrib.get("text", "").strip() == target:
             bounds = node.attrib.get("bounds", "")
-            m = re.fullmatch(r"\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]", bounds)
+            m = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", bounds)
             if m:
                 x1,y1,x2,y2 = map(int,m.groups())
                 # Ignore off-screen children reported by HorizontalScrollView.
@@ -162,7 +169,7 @@ for index, (tab, marker) in enumerate(screens, 1):
     if not find_text(marker):
         # Some headings include a dynamic suffix; allow exact substring match.
         xml = Path("evidence/current-window.xml").read_text(errors="ignore")
-        if marker not in xml:
+       if marker not in xml and marker.replace("&", "&amp;") not in xml:
             raise SystemExit(f"FAIL: {tab} opened but expected screen marker is missing: {marker}")
     safe = "".join(ch.lower() if ch.isalnum() else "-" for ch in tab).strip("-")
     with open(f"evidence/jsr-screen-{index:02d}-{safe}.png", "wb") as out:
