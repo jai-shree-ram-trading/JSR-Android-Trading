@@ -317,7 +317,9 @@ jobs:
           disable-animations: true
           script: |
             set -euo pipefail
-            APK="$(find apk -maxdepth 2 -name '*.apk' -print -quit)"
+            echo "=== DOWNLOADED ARTIFACT FILES ==="
+            find . -type f -maxdepth 8 -print | sort | head -n 200
+            APK="$(find . -type f -name '*.apk' -print -quit)"
             test -n "$APK"
             PKG="$("${ANDROID_HOME}/cmdline-tools/latest/bin/apkanalyzer" manifest application-id "$APK")"
             test -n "$PKG"
