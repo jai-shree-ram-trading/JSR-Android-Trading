@@ -323,8 +323,16 @@ jobs:
             echo "=== DOWNLOADED ARTIFACT FILES ==="
             find . -type f -maxdepth 8 -print | sort | head -n 200
             test -s apk/app-debug.apk
-            PKG="$("${ANDROID_HOME}/cmdline-tools/latest/bin/apkanalyzer" manifest application-id apk/app-debug.apk)"
+            # apkanalyzer can exit 0 but emit an empty application id on a
+            # partially initialized hosted SDK. Fall back to aapt's badging output.
+            PKG="$("${ANDROID_HOME}/cmdline-tools/latest/bin/apkanalyzer" manifest application-id apk/app-debug.apk 2>/dev/null || true)"
+            if [ -z "$PKG" ]; then
+              AAPT="$(find "${ANDROID_HOME}/build-tools" -type f -name aapt | sort -V | tail -n 1)"
+              test -x "$AAPT"
+              PKG="$( "$AAPT" dump badging apk/app-debug.apk | sed -n "s/^package: name='\\([^']*\\)'.*/\\1/p" | head -n 1 )"
+            fi
             test -n "$PKG"
+            echo "Verified APK package id: $PKG"
             echo "=== WAIT FOR ANDROID PACKAGE MANAGER ==="
             adb wait-for-device
             for attempt in $(seq 1 30); do
