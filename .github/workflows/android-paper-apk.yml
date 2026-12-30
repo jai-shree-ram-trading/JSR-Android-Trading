@@ -334,19 +334,19 @@ jobs:
             echo "=== VERIFY JSR ACTIVITY IS RESUMED ==="
             ACTIVITY_STATE="$(adb shell dumpsys activity activities | grep -F "$PKG" || true)"
             echo "$ACTIVITY_STATE"
-            echo "$ACTIVITY_STATE" | grep -Eiq 'ResumedActivity|topResumedActivity|mResumedActivity|Hist #.*' || {
+            if ! echo "$ACTIVITY_STATE" | grep -Eiq 'ResumedActivity|topResumedActivity|mResumedActivity'; then
               echo "FAIL: JSR activity is not present in the resumed/foreground activity state."
               exit 1
-            }
+            fi
             # Dismiss transient Android host-system dialogs before recording the app.
             adb shell input keyevent 4 || true
             sleep 3
             FOCUS="$(adb shell dumpsys window | grep -m1 'mCurrentFocus' || true)"
             echo "$FOCUS"
-            echo "$FOCUS" | grep -F "$PKG" >/dev/null || {
+            if ! echo "$FOCUS" | grep -F "$PKG" >/dev/null; then
               echo "FAIL: JSR app is not the foreground window after dismissing transient system UI."
               exit 1
-            }
+            fi
             adb exec-out screencap -p > jsr-emulator-home.png
             test -s jsr-emulator-home.png
             file jsr-emulator-home.png
