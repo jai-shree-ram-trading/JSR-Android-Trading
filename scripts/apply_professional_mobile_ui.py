@@ -281,8 +281,99 @@ class MainActivity : Activity() {
         } catch (e: Exception) {
             toast("Python runtime init failed: ${e.javaClass.simpleName}: ${e.message}")
         }
-        buildShell()
-        refreshStatus()
+        if (hasTodayBreezeSession()) {
+            selectedTab = "AI Trader"
+            buildShell()
+            refreshStatus()
+        } else {
+            buildCredentialGate()
+        }
+    }
+
+    private fun buildCredentialGate() {
+        root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(24), dp(32), dp(24), dp(24))
+            setBackgroundColor(bg)
+            fitsSystemWindows = true
+        }
+        window.statusBarColor = topBg
+        window.navigationBarColor = bg
+        root.addView(label("JSR  ·  JAI SHREE RAM", 15, cyan, true).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(24), 0, dp(8))
+        })
+        root.addView(label("Secure Breeze Login", 26, white, true).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(8), 0, dp(8))
+        })
+        root.addView(label("Connect your ICICI Direct account to continue to AI Trading.", 13, muted, false).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, dp(28))
+        })
+        val fields = listOf(
+            "breeze_api_key" to "Breeze API Key",
+            "breeze_api_secret" to "Breeze API Secret",
+            "breeze_session_token" to "Session Token (optional)",
+        )
+        val inputs = fields.map { (key, hint) ->
+            val input = EditText(this).apply {
+                this.hint = hint
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                setSingleLine(true)
+                contentDescription = key
+                setTextColor(white)
+                setHintTextColor(muted)
+                setPadding(dp(16), dp(14), dp(16), dp(14))
+                setBackgroundColor(panel)
+            }
+            val lp = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) }
+            root.addView(input, lp)
+            key to input
+        }
+        val login = Button(this).apply {
+            text = "SAVE & OPEN ICICI BREEZE"
+            isAllCaps = false
+            textSize = 15f
+            setTextColor(bg)
+            setBackgroundColor(cyan)
+            setPadding(dp(12), dp(14), dp(12), dp(14))
+            setOnClickListener {
+                try {
+                    val key = inputs.first { it.first == "breeze_api_key" }.second.text.toString().trim()
+                    val secret = inputs.first { it.first == "breeze_api_secret" }.second.text.toString().trim()
+                    val token = inputs.first { it.first == "breeze_session_token" }.second.text.toString().trim()
+                    if (key.isBlank() || secret.isBlank()) {
+                        toast("Enter Breeze API Key and API Secret first")
+                        return@setOnClickListener
+                    }
+                    CredentialVault.put(applicationContext, "breeze_api_key", key)
+                    CredentialVault.put(applicationContext, "breeze_api_secret", secret)
+                    if (token.isNotBlank()) {
+                        CredentialVault.put(applicationContext, "breeze_session_token", token)
+                        CredentialVault.put(applicationContext, "breeze_session_date", todayIst())
+                    }
+                    syncRuntimeBridge(false)
+                    inputs.forEach { it.second.text?.clear() }
+                    if (hasTodayBreezeSession()) {
+                        selectedTab = "AI Trader"
+                        buildShell()
+                        refreshStatus()
+                    } else {
+                        startOneClickBreezeLogin()
+                    }
+                } catch (e: Exception) {
+                    toast("Secure login failed: ${e.message}")
+                }
+            }
+        }
+        root.addView(login, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
+        root.addView(label("Credentials are encrypted locally. Complete ICICI OTP login in the official browser; the app will ask you to paste the returned session token until an approved redirect callback is configured.", 11, muted, false).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(18), 0, 0)
+        })
+        setContentView(root)
     }
 
     private fun buildShell() {
@@ -1030,7 +1121,9 @@ class MainActivity : Activity() {
                     CredentialVault.put(applicationContext, "breeze_session_token", token)
                     CredentialVault.put(applicationContext, "breeze_session_date", todayIst())
                     syncRuntimeBridge(false)
-                    showTab(selectedTab)
+                    selectedTab = "AI Trader"
+                    buildShell()
+                    refreshStatus()
                     toast("Today's Breeze session (${todayIst()}) encrypted & synced!")
                 } catch (e: Exception) {
                     toast("Session save failed: ${e.message}")
