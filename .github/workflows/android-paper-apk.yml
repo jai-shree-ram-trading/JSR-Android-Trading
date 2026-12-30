@@ -275,9 +275,9 @@ jobs:
         with:
           name: JSR-Android-emulator-UI-evidence
           path: |
-            jsr-emulator-home.png
-            jsr-emulator-window.xml
-            jsr-emulator-strategy.png
-            jsr-emulator-logcat.txt
+            evidence/jsr-emulator-home.png
+            evidence/jsr-emulator-window.xml
+            evidence/jsr-emulator-strategy.png
+            evidence/jsr-emulator-logcat.txt
           if-no-files-found: ignore
           retention-days: 14
