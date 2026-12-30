@@ -228,6 +228,7 @@ import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
@@ -274,6 +275,7 @@ class MainActivity : Activity() {
             if (!Python.isStarted()) Python.start(AndroidPlatform(this))
             Python.getInstance().getModule("android_bridge.android_keystore")
                 .callAttr("set_context", applicationContext)
+            syncRuntimeBridge(false)
         } catch (e: Exception) {
             toast("Python runtime init failed: ${e.javaClass.simpleName}: ${e.message}")
         }
@@ -758,6 +760,8 @@ class MainActivity : Activity() {
         conn.addView(actionButton("START PAPER MONITOR SERVICE", cyan, bg) { startPaperMonitor() })
         conn.addView(actionButton("AUTO-START · WEEKDAYS 9:00 AM", panelAlt) { enableSchedule() })
         conn.addView(actionButton("BREEZE SECURE CREDENTIALS (KEYSTORE)", panelAlt) { showCredentialDialog() })
+        conn.addView(actionButton("SYNC STORAGE & KEYS TO BRIDGE", panelAlt) { syncRuntimeBridge(true) })
+        conn.addView(actionButton("CLEAR IN-MEMORY BREEZE KEYS", stopBg) { clearRuntimeKeys() })
         conn.addView(actionButton("ENGINE BRIDGE STATUS", panelAlt) { refreshBridgeStatus() })
         conn.addView(actionButton("CHECK PAPER BRIDGE STATUS", panelAlt) { runPythonAction("status") })
         conn.addView(actionButton("ANDROID RUNTIME DIAGNOSTICS", panelAlt) { runPythonAction("android_runtime_probe") })
@@ -774,8 +778,30 @@ class MainActivity : Activity() {
 
     private fun bridgeModule() = Python.getInstance().getModule("android_bridge.mobile_engine_bridge")
 
+    private fun syncRuntimeBridge(showDialog: Boolean = false): String {
+        val runtimeDir = File(filesDir, "jsr_runtime").apply { mkdirs() }.absolutePath
+        val apiKey = try { CredentialVault.get(applicationContext, "breeze_api_key") } catch (_: Exception) { null }
+        val apiSecret = try { CredentialVault.get(applicationContext, "breeze_api_secret") } catch (_: Exception) { null }
+        val sessionToken = try { CredentialVault.get(applicationContext, "breeze_session_token") } catch (_: Exception) { null }
+        val result = bridgeModule().callAttr("configure_runtime", runtimeDir, apiKey, apiSecret, sessionToken).toString()
+        if (showDialog) showBridgeResult("Runtime storage & Keystore synced", result)
+        return result
+    }
+
+    private fun clearRuntimeKeys() {
+        try {
+            val result = bridgeModule().callAttr("clear_runtime_credentials").toString()
+            showBridgeResult("In-memory Breeze keys cleared", result)
+        } catch (e: Exception) {
+            showBridgeResult("Clear failed", e.message ?: "Unknown error")
+        }
+    }
+
     private fun bridgeMessage(action: String, vararg args: String): String {
         val module = bridgeModule()
+        if (action in setOf("paper", "ai_paper", "backtest", "replay")) {
+            syncRuntimeBridge(false)
+        }
         return when (action) {
             "paper" -> module.callAttr("start_live_market_paper", args.firstOrNull() ?: "NSE50").toString()
             "ai_paper" -> module.callAttr("start_ai_industry_paper", args.firstOrNull() ?: "NSE50").toString()
@@ -929,13 +955,15 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this).setTitle("Secure Breeze credentials")
             .setMessage("Stored locally using Android Keystore AES-256-GCM. Saving does not connect the broker or enable live orders.")
             .setView(box)
+            .setNeutralButton("Clear from RAM") { _, _ -> clearRuntimeKeys() }
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Encrypt and save") { _, _ ->
                 try {
                     inputs.forEach { (key, input) ->
                         if (input.text.isNotBlank()) CredentialVault.put(applicationContext, key, input.text.toString())
                     }
-                    toast("Credentials saved locally")
+                    syncRuntimeBridge(false)
+                    toast("Credentials saved locally & synced to bridge")
                 } catch (e: Exception) {
                     toast("Save failed: ${e.message}")
                 } finally {
