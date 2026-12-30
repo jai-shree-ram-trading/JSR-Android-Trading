@@ -296,7 +296,7 @@ jobs:
 
   ui-smoke-test:
     needs: build
-    # Use the Intel macOS runner with a matching x86_64 Android system image; the ARM64 runner failed to boot the emulator.
+    # Use the x86_64 Linux runner and allow extra time for the Android system image's first boot.
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -315,6 +315,7 @@ jobs:
           target: google_apis
           arch: x86_64
           profile: pixel_2
+          emulator-boot-timeout: 600
           emulator-options: -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect
           disable-animations: true
           script: |
