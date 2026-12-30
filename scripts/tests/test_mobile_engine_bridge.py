@@ -141,6 +141,10 @@ class MobileEngineBridgeTests(unittest.TestCase):
 
             observed = {}
             fake_mod = types.ModuleType("BreezeTrading")
+            fake_mod.ROOT = fake_engine_dir
+            fake_mod.CONFIG_DIR = fake_engine_dir / "Config"
+            fake_mod.APP_DATA = fake_engine_dir / "Data"
+            fake_mod.HISTORICAL_CACHE = fake_engine_dir / "Data" / "Historical_Data"
 
             def fake_main():
                 observed["cwd"] = os.getcwd()
@@ -148,6 +152,10 @@ class MobileEngineBridgeTests(unittest.TestCase):
                 observed["api_key"] = os.environ.get("BREEZE_API_KEY")
                 observed["api_secret"] = os.environ.get("BREEZE_API_SECRET")
                 observed["session_token"] = os.environ.get("BREEZE_SESSION_TOKEN")
+                observed["root"] = fake_mod.ROOT
+                observed["config_dir"] = fake_mod.CONFIG_DIR
+                observed["app_data"] = fake_mod.APP_DATA
+                observed["hist_cache"] = fake_mod.HISTORICAL_CACHE
 
             fake_mod.main = fake_main
             orig_dir = bridge._ENGINE_DIR
@@ -178,6 +186,10 @@ class MobileEngineBridgeTests(unittest.TestCase):
             self.assertEqual(observed["api_key"], "K")
             self.assertEqual(observed["api_secret"], "S")
             self.assertEqual(observed["session_token"], "T")
+            self.assertEqual(Path(observed["root"]).resolve(), runtime_dir.resolve())
+            self.assertEqual(Path(observed["config_dir"]).resolve(), (runtime_dir / "Config").resolve())
+            self.assertEqual(Path(observed["app_data"]).resolve(), (runtime_dir / "Data").resolve())
+            self.assertEqual(Path(observed["hist_cache"]).resolve(), (runtime_dir / "Data" / "Historical_Data").resolve())
             self.assertIsNone(os.environ.get("JSR_DATA_DIR"))
             self.assertIsNone(os.environ.get("BREEZE_API_KEY"))
             self.assertIsNone(os.environ.get("BREEZE_API_SECRET"))
