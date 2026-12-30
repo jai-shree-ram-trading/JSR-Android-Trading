@@ -233,6 +233,7 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
+import java.util.TimeZone
 
 class MainActivity : Activity() {
     private lateinit var root: LinearLayout
@@ -385,6 +386,21 @@ class MainActivity : Activity() {
     }
 
     private fun renderDashboard() {
+        val gateCard = card()
+        if (hasTodayBreezeSession()) {
+            gateCard.addView(label("DAILY SESSION READY  ·  ${todayIst()}", 11, green, true))
+            gateCard.addView(label("Today's Breeze session is encrypted in Keystore and ready for PAPER / HISTORICAL runs.", 11, muted, false).apply {
+                setPadding(0, dp(4), 0, 0)
+            })
+        } else {
+            gateCard.addView(label("DAILY BREEZE SESSION REQUIRED  ·  ${todayIst()}", 12, amber, true))
+            gateCard.addView(label("Breeze session is valid for one trading day only. Enter today's valid session before starting any engine mode.", 11, muted, false).apply {
+                setPadding(0, dp(5), 0, dp(8))
+            })
+            gateCard.addView(actionButton("1-CLICK ENTER TODAY'S BREEZE SESSION", cyan, bg) { startOneClickBreezeLogin() })
+        }
+        content.addView(gateCard)
+
         val statusCard = card()
         val head = row()
         head.addView(label("ENGINE & CONNECTION", 10, cyan, true), weightParams())
@@ -799,9 +815,25 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun todayIst(): String {
+        val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        fmt.timeZone = TimeZone.getTimeZone("Asia/Kolkata")
+        return fmt.format(Calendar.getInstance().time)
+    }
+
+    private fun hasTodayBreezeSession(): Boolean {
+        val savedDate = try { CredentialVault.get(applicationContext, "breeze_session_date") } catch (_: Exception) { null }
+        val token = try { CredentialVault.get(applicationContext, "breeze_session_token") } catch (_: Exception) { null }
+        return savedDate == todayIst() && !token.isNullOrBlank()
+    }
+
     private fun bridgeMessage(action: String, vararg args: String): String {
         val module = bridgeModule()
         if (action in setOf("paper", "ai_paper", "backtest", "replay")) {
+            if (!hasTodayBreezeSession()) {
+                startOneClickBreezeLogin()
+                throw IllegalStateException("Daily Breeze session missing or expired for ${todayIst()}. Engine will not start until today's credential is saved.")
+            }
             syncRuntimeBridge(false)
         }
         return when (action) {
@@ -996,8 +1028,10 @@ class MainActivity : Activity() {
                         return@setPositiveButton
                     }
                     CredentialVault.put(applicationContext, "breeze_session_token", token)
+                    CredentialVault.put(applicationContext, "breeze_session_date", todayIst())
                     syncRuntimeBridge(false)
-                    toast("Breeze session encrypted & synced to bridge!")
+                    showTab(selectedTab)
+                    toast("Today's Breeze session (${todayIst()}) encrypted & synced!")
                 } catch (e: Exception) {
                     toast("Session save failed: ${e.message}")
                 } finally {
@@ -1031,10 +1065,18 @@ class MainActivity : Activity() {
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Encrypt and save") { _, _ ->
                 try {
+                    var savedSession = false
                     inputs.forEach { (key, input) ->
-                        if (input.text.isNotBlank()) CredentialVault.put(applicationContext, key, input.text.toString())
+                        if (input.text.isNotBlank()) {
+                            CredentialVault.put(applicationContext, key, input.text.toString())
+                            if (key == "breeze_session_token") savedSession = true
+                        }
+                    }
+                    if (savedSession) {
+                        CredentialVault.put(applicationContext, "breeze_session_date", todayIst())
                     }
                     syncRuntimeBridge(false)
+                    showTab(selectedTab)
                     toast("Credentials saved locally & synced to bridge")
                 } catch (e: Exception) {
                     toast("Save failed: ${e.message}")
