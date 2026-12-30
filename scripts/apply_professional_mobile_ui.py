@@ -209,6 +209,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -759,6 +760,7 @@ class MainActivity : Activity() {
         })
         conn.addView(actionButton("START PAPER MONITOR SERVICE", cyan, bg) { startPaperMonitor() })
         conn.addView(actionButton("AUTO-START · WEEKDAYS 9:00 AM", panelAlt) { enableSchedule() })
+        conn.addView(actionButton("1-CLICK BREEZE LOGIN & AUTO-FILL SESSION", cyan, bg) { startOneClickBreezeLogin() })
         conn.addView(actionButton("BREEZE SECURE CREDENTIALS (KEYSTORE)", panelAlt) { showCredentialDialog() })
         conn.addView(actionButton("SYNC STORAGE & KEYS TO BRIDGE", panelAlt) { syncRuntimeBridge(true) })
         conn.addView(actionButton("CLEAR IN-MEMORY BREEZE KEYS", stopBg) { clearRuntimeKeys() })
@@ -933,6 +935,76 @@ class MainActivity : Activity() {
                 stopService(Intent(this, PaperMonitorService::class.java))
                 toast("PAPER monitor stop requested")
             }.show()
+    }
+
+    private fun extractBreezeSessionToken(rawInput: String): String {
+        val trimmed = rawInput.trim()
+        if (trimmed.isEmpty()) return ""
+        if (trimmed.contains("apisession=", ignoreCase = true) ||
+            trimmed.contains("api_session=", ignoreCase = true) ||
+            trimmed.contains("session_token=", ignoreCase = true)
+        ) {
+            val uri = try { Uri.parse(trimmed) } catch (_: Exception) { null }
+            val queryToken = uri?.getQueryParameter("apisession")
+                ?: uri?.getQueryParameter("api_session")
+                ?: uri?.getQueryParameter("session_token")
+            if (!queryToken.isNullOrBlank()) return queryToken.trim()
+            val m = Regex("(?:apisession|api_session|session_token)=([^&\\s]+)", RegexOption.IGNORE_CASE).find(trimmed)
+            if (m != null) return m.groupValues[1].trim()
+        }
+        return trimmed
+    }
+
+    private fun startOneClickBreezeLogin() {
+        val apiKey = try { CredentialVault.get(applicationContext, "breeze_api_key") } catch (_: Exception) { null }
+        if (apiKey.isNullOrBlank()) {
+            toast("First save your Breeze API Key & Secret in Keystore")
+            showCredentialDialog()
+            return
+        }
+        val loginUrl = "https://api.icicidirect.com/apiuser/login?api_key=" + Uri.encode(apiKey.trim())
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(loginUrl)))
+        } catch (e: Exception) {
+            toast("Could not open browser: ${e.message}")
+        }
+        showSessionPasteDialog()
+    }
+
+    private fun showSessionPasteDialog() {
+        val input = EditText(this).apply {
+            hint = "Paste Breeze redirect URL (?apisession=...) or session token"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            setSingleLine(true)
+            contentDescription = "breeze_session_paste_input"
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+            addView(input)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Auto-fill Breeze Session")
+            .setMessage("Complete ICICI Breeze OTP login in browser, then paste the redirected URL or apisession token below. It will be encrypted in Keystore and synced to the engine bridge automatically.")
+            .setView(box)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Save & Sync") { _, _ ->
+                try {
+                    val token = extractBreezeSessionToken(input.text.toString())
+                    if (token.isBlank()) {
+                        toast("Session token cannot be empty")
+                        return@setPositiveButton
+                    }
+                    CredentialVault.put(applicationContext, "breeze_session_token", token)
+                    syncRuntimeBridge(false)
+                    toast("Breeze session encrypted & synced to bridge!")
+                } catch (e: Exception) {
+                    toast("Session save failed: ${e.message}")
+                } finally {
+                    input.text?.clear()
+                }
+            }
+            .show()
     }
 
     private fun showCredentialDialog() {
