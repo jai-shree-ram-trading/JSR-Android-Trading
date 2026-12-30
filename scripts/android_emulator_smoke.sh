@@ -21,7 +21,7 @@ PKG="$("${ANDROID_HOME}/cmdline-tools/latest/bin/apkanalyzer" manifest applicati
 if [[ -z "$PKG" ]]; then
   AAPT="$(find "${ANDROID_HOME}/build-tools" -type f -name aapt | sort -V | tail -n 1)"
   [[ -x "$AAPT" ]]
-  PKG="$("$AAPT" dump badging apk/app-debug.apk | sed -n "s/^package: name='\\([^']*\\)'.*/\\1/p" | head -n 1)"
+  PKG="$("$AAPT" dump badging apk/app-debug.apk | sed -n "s/^package: name='\([^']*\)'.*/\1/p" | head -n 1)"
 fi
 [[ -n "$PKG" ]]
 echo "Verified APK package id: $PKG"
@@ -52,24 +52,32 @@ for attempt in 1 2 3; do
 done
 [[ "$installed" == "true" ]]
 
-echo "=== LAUNCH JSR APP ==="
-adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1
+echo "=== WAKE & LAUNCH JSR APP ==="
+adb shell input keyevent 224 >/dev/null 2>&1 || true
+adb shell wm dismiss-keyguard >/dev/null 2>&1 || true
+adb shell input keyevent 82 >/dev/null 2>&1 || true
+adb shell am start -W -n "$PKG/.MainActivity" || adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1
+
 ACTIVITY_STATE=""
-for attempt in $(seq 1 12); do
+for attempt in $(seq 1 18); do
   sleep 5
   ACTIVITY_STATE="$(adb shell dumpsys activity activities | grep -E 'ResumedActivity|topResumedActivity|mResumedActivity' | grep -F "$PKG" || true)"
   if [[ -n "$ACTIVITY_STATE" ]]; then
-    echo "Resumed check $attempt/12: PASS"
+    echo "Resumed check $attempt/18: PASS"
     echo "$ACTIVITY_STATE"
     break
   fi
-  echo "Resumed check $attempt/12: waiting for $PKG MainActivity..."
+  if [[ "$attempt" -eq 6 || "$attempt" -eq 12 ]]; then
+    echo "Re-issuing am start for $PKG/.MainActivity at attempt $attempt..."
+    adb shell input keyevent 224 >/dev/null 2>&1 || true
+    adb shell wm dismiss-keyguard >/dev/null 2>&1 || true
+    adb shell am start -W -n "$PKG/.MainActivity" >/dev/null 2>&1 || true
+  fi
+  CUR_FOCUS="$(adb shell dumpsys window | grep -m1 'mCurrentFocus' || true)"
+  echo "Resumed check $attempt/18: waiting for $PKG MainActivity... ($CUR_FOCUS)"
 done
-[[ -n "$ACTIVITY_STATE" ]] || { echo "FAIL: JSR activity is not resumed after 60s."; exit 1; }
+[[ -n "$ACTIVITY_STATE" ]] || { echo "FAIL: JSR activity is not resumed after 90s."; exit 1; }
 
-# The hosted x86 emulator can intermittently hang Android SystemUI even while
-# the app's MainActivity remains resumed. Capture evidence first, then poll
-# focus so a transient SystemUI ANR does not discard all diagnostic output.
 FOCUS=""
 for attempt in $(seq 1 12); do
   FOCUS="$(adb shell dumpsys window | grep -m1 'mCurrentFocus' || true)"
@@ -103,12 +111,12 @@ if grep -E 'FATAL EXCEPTION|Fatal signal' evidence/jsr-emulator-logcat.txt >/dev
   exit 1
 fi
 
-# Navigate each of the ten tabs by their actual accessibility text. This is
-# stronger than a blind coordinate tap: each screen must expose its expected
-# heading before its screenshot is accepted.
 python3 - <<'PY'
-import subprocess, time, xml.etree.ElementTree as ET
+import html, re, subprocess, time, xml.etree.ElementTree as ET
 from pathlib import Path
+
+BOUNDS_RE = re.compile(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]")
+SIZE_RE = re.compile(r"(\d+)x(\d+)")
 
 screens = [
     ("Dashboard", "ACCOUNT SUMMARY"),
@@ -130,46 +138,67 @@ def dump():
     adb("shell", "uiautomator", "dump", "/sdcard/jsr-window.xml")
     adb("pull", "/sdcard/jsr-window.xml", "evidence/current-window.xml")
 
-def find_text(target):
+def screen_size():
+    try:
+        dm = SIZE_RE.search(adb("shell", "wm", "size"))
+        if dm:
+            return map(int, dm.groups())
+    except Exception:
+        pass
+    return 1080, 1920
+
+def tab_bar_swipe_y(height):
     try:
         root = ET.parse("evidence/current-window.xml").getroot()
-        size = adb("shell", "wm", "size")
-        import re
-        dm = re.search(r"(\\d+)x(\\d+)", size)
-        width, height = map(int, dm.groups()) if dm else (1000, 2000)
+        for node in root.iter("node"):
+            if "HorizontalScrollView" in node.attrib.get("class", ""):
+                m = BOUNDS_RE.fullmatch(node.attrib.get("bounds", ""))
+                if m:
+                    x1, y1, x2, y2 = map(int, m.groups())
+                    return max(1, min(height - 2, (y1 + y2) // 2))
+    except Exception:
+        pass
+    return int(height * 0.20)
+
+def find_text(target, width, height):
+    try:
+        root = ET.parse("evidence/current-window.xml").getroot()
     except Exception:
         return None
     for node in root.iter("node"):
         if node.attrib.get("text", "").strip() == target:
-            bounds = node.attrib.get("bounds", "")
-            m = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", bounds)
+            m = BOUNDS_RE.fullmatch(node.attrib.get("bounds", ""))
             if m:
-                x1,y1,x2,y2 = map(int,m.groups())
-                # Ignore off-screen children reported by HorizontalScrollView.
+                x1, y1, x2, y2 = map(int, m.groups())
                 if x2 <= 0 or x1 >= width or y2 <= 0 or y1 >= height:
                     continue
-                return (max(1,min(width-2,(x1+x2)//2)), max(1,min(height-2,(y1+y2)//2)))
+                return (max(1, min(width - 2, (x1 + x2) // 2)), max(1, min(height - 2, (y1 + y2) // 2)))
     return None
 
 Path("evidence").mkdir(exist_ok=True)
+width, height = screen_size()
 for index, (tab, marker) in enumerate(screens, 1):
     point = None
-    for attempt in range(7):
+    for attempt in range(8):
         dump()
-        point = find_text(tab)
+        point = find_text(tab, width, height)
         if point:
             break
-        adb("shell", "input", "swipe", "900", "390", "180", "390", "350")
+        sy = tab_bar_swipe_y(height)
+        x_start, x_end = int(width * 0.85), int(width * 0.15)
+        if attempt >= 5:
+            x_start, x_end = x_end, x_start
+        adb("shell", "input", "swipe", str(x_start), str(sy), str(x_end), str(sy), "350")
         time.sleep(0.5)
     if not point:
         raise SystemExit(f"FAIL: navigation tab not found by accessibility text: {tab}")
     adb("shell", "input", "tap", str(point[0]), str(point[1]))
     time.sleep(2)
     dump()
-    if not find_text(marker):
-        # Some headings include a dynamic suffix; allow exact substring match.
+    if not find_text(marker, width, height):
         xml = Path("evidence/current-window.xml").read_text(errors="ignore")
-        if marker not in xml and marker.replace("&", "&amp;") not in xml:
+        unescaped = html.unescape(xml)
+        if marker not in xml and marker not in unescaped:
             raise SystemExit(f"FAIL: {tab} opened but expected screen marker is missing: {marker}")
     safe = "".join(ch.lower() if ch.isalnum() else "-" for ch in tab).strip("-")
     with open(f"evidence/jsr-screen-{index:02d}-{safe}.png", "wb") as out:
