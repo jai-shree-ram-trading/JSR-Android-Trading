@@ -269,6 +269,12 @@ jobs:
           disable-animations: true
           script: bash "$GITHUB_WORKSPACE/scripts/android_emulator_smoke.sh"
 
+      - name: Print crash diagnostics from logcat
+        if: always()
+        run: |
+          echo "=== CRASH / JSR LOGCAT ==="
+          grep -iE -A 15 'FATAL EXCEPTION|Fatal signal|AndroidRuntime|com\.jsr\.trading|chaquopy|UnsatisfiedLinkError|NoClassDefFoundError' evidence/jsr-emulator-logcat.txt | head -n 160 || true
+          
       - name: Upload emulator UI evidence
         if: always()
         uses: actions/upload-artifact@v4
