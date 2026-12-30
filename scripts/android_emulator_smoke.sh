@@ -159,7 +159,6 @@ for index, (tab, marker) in enumerate(screens, 1):
         if marker not in xml:
             raise SystemExit(f"FAIL: {tab} opened but expected screen marker is missing: {marker}")
     safe = "".join(ch.lower() if ch.isalnum() else "-" for ch in tab).strip("-")
-    adb("exec-out", "screencap", "-p")
     with open(f"evidence/jsr-screen-{index:02d}-{safe}.png", "wb") as out:
         out.write(subprocess.check_output(["adb", "exec-out", "screencap", "-p"]))
     Path(f"evidence/jsr-screen-{index:02d}-{safe}.xml").write_text(
