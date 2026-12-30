@@ -126,16 +126,22 @@ def dump():
 def find_text(target):
     try:
         root = ET.parse("evidence/current-window.xml").getroot()
+        size = adb("shell", "wm", "size")
+        import re
+        dm = re.search(r"(\\d+)x(\\d+)", size)
+        width, height = map(int, dm.groups()) if dm else (1000, 2000)
     except Exception:
         return None
     for node in root.iter("node"):
         if node.attrib.get("text", "").strip() == target:
             bounds = node.attrib.get("bounds", "")
-            import re
-            m = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", bounds)
+            m = re.fullmatch(r"\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]", bounds)
             if m:
                 x1,y1,x2,y2 = map(int,m.groups())
-                return ((x1+x2)//2, (y1+y2)//2)
+                # Ignore off-screen children reported by HorizontalScrollView.
+                if x2 <= 0 or x1 >= width or y2 <= 0 or y1 >= height:
+                    continue
+                return (max(1,min(width-2,(x1+x2)//2)), max(1,min(height-2,(y1+y2)//2)))
     return None
 
 Path("evidence").mkdir(exist_ok=True)
@@ -146,7 +152,7 @@ for index, (tab, marker) in enumerate(screens, 1):
         point = find_text(tab)
         if point:
             break
-        adb("shell", "input", "swipe", "850", "500", "180", "500", "350")
+        adb("shell", "input", "swipe", "900", "390", "180", "390", "350")
         time.sleep(0.5)
     if not point:
         raise SystemExit(f"FAIL: navigation tab not found by accessibility text: {tab}")
