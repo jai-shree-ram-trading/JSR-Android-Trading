@@ -7,6 +7,8 @@ on:
       - ".github/workflows/android-paper-apk.yml"
       - "scripts/**/*.py"
       - "scripts/*.py"
+      - "scripts/**/*.sh"
+      - "scripts/*.sh"
   workflow_dispatch:
 
 permissions:
