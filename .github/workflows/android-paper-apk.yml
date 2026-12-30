@@ -338,7 +338,9 @@ jobs:
             file jsr-emulator-strategy.png
             echo "PASS: second UI screenshot captured after dashboard interaction"
             adb logcat -d -t 4000 > jsr-emulator-logcat.txt
-            if grep -E 'FATAL EXCEPTION|Fatal signal' jsr-emulator-logcat.txt >/dev/null; then
+            if ! grep -E 'FATAL EXCEPTION|Fatal signal' jsr-emulator-logcat.txt >/dev/null; then
+              echo "PASS: no fatal app crash signatures found"
+            else
               echo "Fatal app crash detected"
               exit 1
             fi
