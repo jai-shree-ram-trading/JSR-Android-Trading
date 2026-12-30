@@ -96,10 +96,78 @@ if grep -E 'FATAL EXCEPTION|Fatal signal' evidence/jsr-emulator-logcat.txt >/dev
   exit 1
 fi
 
-adb shell input tap 540 590
-sleep 4
-adb exec-out screencap -p > evidence/jsr-emulator-strategy.png
-test -s evidence/jsr-emulator-strategy.png
-file evidence/jsr-emulator-strategy.png
+# Navigate each of the ten tabs by their actual accessibility text. This is
+# stronger than a blind coordinate tap: each screen must expose its expected
+# heading before its screenshot is accepted.
+python3 - <<'PY'
+import subprocess, time, xml.etree.ElementTree as ET
+from pathlib import Path
 
-echo "PASS: APK installed and JSR MainActivity resumed; screenshots and logcat captured."
+screens = [
+    ("Dashboard", "ACCOUNT SUMMARY"),
+    ("Market Watch", "NSE 50 WATCHLIST"),
+    ("AI Trader", "AI INDUSTRY TRADER"),
+    ("Portfolio", "PORTFOLIO & POSITIONS"),
+    ("Orders", "PAPER ORDER LIFECYCLE"),
+    ("Strategies", "EDIT ORIGINAL STRATEGY SETTINGS"),
+    ("P&L Calendar", "P&L CALENDAR"),
+    ("Replay", "HISTORICAL REPLAY"),
+    ("Backtest", "HISTORICAL BACKTEST"),
+    ("Settings", "SETTINGS & CONTROLS"),
+]
+
+def adb(*args):
+    return subprocess.check_output(["adb", *args], text=True, stderr=subprocess.STDOUT)
+
+def dump():
+    adb("shell", "uiautomator", "dump", "/sdcard/jsr-window.xml")
+    adb("pull", "/sdcard/jsr-window.xml", "evidence/current-window.xml")
+
+def find_text(target):
+    try:
+        root = ET.parse("evidence/current-window.xml").getroot()
+    except Exception:
+        return None
+    for node in root.iter("node"):
+        if node.attrib.get("text", "").strip() == target:
+            bounds = node.attrib.get("bounds", "")
+            import re
+            m = re.fullmatch(r"\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]", bounds)
+            if m:
+                x1,y1,x2,y2 = map(int,m.groups())
+                return ((x1+x2)//2, (y1+y2)//2)
+    return None
+
+Path("evidence").mkdir(exist_ok=True)
+for index, (tab, marker) in enumerate(screens, 1):
+    point = None
+    for attempt in range(7):
+        dump()
+        point = find_text(tab)
+        if point:
+            break
+        adb("shell", "input", "swipe", "850", "500", "180", "500", "350")
+        time.sleep(0.5)
+    if not point:
+        raise SystemExit(f"FAIL: navigation tab not found by accessibility text: {tab}")
+    adb("shell", "input", "tap", str(point[0]), str(point[1]))
+    time.sleep(2)
+    dump()
+    if not find_text(marker):
+        # Some headings include a dynamic suffix; allow exact substring match.
+        xml = Path("evidence/current-window.xml").read_text(errors="ignore")
+        if marker not in xml:
+            raise SystemExit(f"FAIL: {tab} opened but expected screen marker is missing: {marker}")
+    safe = "".join(ch.lower() if ch.isalnum() else "-" for ch in tab).strip("-")
+    adb("exec-out", "screencap", "-p")
+    with open(f"evidence/jsr-screen-{index:02d}-{safe}.png", "wb") as out:
+        out.write(subprocess.check_output(["adb", "exec-out", "screencap", "-p"]))
+    Path(f"evidence/jsr-screen-{index:02d}-{safe}.xml").write_text(
+        Path("evidence/current-window.xml").read_text(errors="ignore")
+    )
+    print(f"PASS: {tab} screen opened; marker verified: {marker}")
+
+print("PASS: all ten JSR screens navigated and individually captured.")
+PY
+
+echo "PASS: APK installed, JSR MainActivity resumed, all ten screens navigated and captured."
