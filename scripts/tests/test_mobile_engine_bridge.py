@@ -1,5 +1,9 @@
 import importlib.util
 import json
+import os
+import sys
+import tempfile
+import types
 import unittest
 from pathlib import Path
 
@@ -10,6 +14,13 @@ spec.loader.exec_module(bridge)
 
 
 class MobileEngineBridgeTests(unittest.TestCase):
+    def tearDown(self):
+        bridge.clear_runtime_credentials()
+        bridge._RUNTIME_DATA_DIR = None
+        for key in bridge._CREDENTIAL_ENV_KEYS:
+            os.environ.pop(key, None)
+        os.environ.pop("JSR_DATA_DIR", None)
+
     def test_historical_replay_uses_original_live_shadow_historical_entry(self):
         captured = {}
         original = bridge._run_allowlisted
@@ -91,8 +102,86 @@ class MobileEngineBridgeTests(unittest.TestCase):
         parsed = json.loads(bridge.get_engine_summary())
         self.assertIn("engine_present", parsed)
         self.assertIn("live_execution_locked", parsed)
+        self.assertIn("data_dir_configured", parsed)
+        self.assertIn("credentials_present", parsed)
         self.assertIn("NSE50", parsed["allowed_universes"])
         self.assertEqual(parsed["state"]["status"], "IDLE")
+
+    def test_configure_runtime_never_leaks_secret_values(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            res = json.loads(bridge.configure_runtime(
+                data_dir=tmpdir,
+                api_key="TEST_KEY_123",
+                api_secret="TEST_SECRET_456",
+                session_token="TEST_TOKEN_789",
+            ))
+            self.assertTrue(res["data_dir_configured"])
+            self.assertTrue(res["credentials_present"]["BREEZE_API_KEY"])
+            self.assertTrue(res["credentials_present"]["BREEZE_API_SECRET"])
+            self.assertTrue(res["credentials_present"]["BREEZE_SESSION_TOKEN"])
+            raw = json.dumps(res)
+            self.assertNotIn("TEST_KEY_123", raw)
+            self.assertNotIn("TEST_SECRET_456", raw)
+            self.assertNotIn("TEST_TOKEN_789", raw)
+
+            cleared = json.loads(bridge.clear_runtime_credentials())
+            self.assertFalse(any(cleared["credentials_present"].values()))
+
+    def test_configure_runtime_rejects_empty_data_dir(self):
+        with self.assertRaises(ValueError):
+            bridge.configure_runtime(data_dir="   ")
+
+    def test_worker_injects_runtime_dir_and_cleans_env_in_finally(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fake_engine_dir = Path(tmpdir) / "engine"
+            fake_engine_dir.mkdir()
+            fake_engine_file = fake_engine_dir / "BreezeTrading.py"
+            fake_engine_file.write_text("LIVE_EXECUTION_CERTIFIED = False\n", encoding="utf-8")
+            runtime_dir = Path(tmpdir) / "android_files"
+
+            observed = {}
+            fake_mod = types.ModuleType("BreezeTrading")
+
+            def fake_main():
+                observed["cwd"] = os.getcwd()
+                observed["data_dir"] = os.environ.get("JSR_DATA_DIR")
+                observed["api_key"] = os.environ.get("BREEZE_API_KEY")
+                observed["api_secret"] = os.environ.get("BREEZE_API_SECRET")
+                observed["session_token"] = os.environ.get("BREEZE_SESSION_TOKEN")
+
+            fake_mod.main = fake_main
+            orig_dir = bridge._ENGINE_DIR
+            orig_file = bridge._ENGINE_FILE
+            orig_mod = sys.modules.get("BreezeTrading")
+            try:
+                bridge._ENGINE_DIR = fake_engine_dir
+                bridge._ENGINE_FILE = fake_engine_file
+                sys.modules["BreezeTrading"] = fake_mod
+                bridge.configure_runtime(
+                    data_dir=str(runtime_dir),
+                    api_key="K",
+                    api_secret="S",
+                    session_token="T",
+                )
+                bridge._run_allowlisted("HISTORICAL_BACKTEST", ["--backtest", "--holding-days", "5"])
+                bridge._WORKER.join(timeout=5)
+            finally:
+                bridge._ENGINE_DIR = orig_dir
+                bridge._ENGINE_FILE = orig_file
+                if orig_mod is None:
+                    sys.modules.pop("BreezeTrading", None)
+                else:
+                    sys.modules["BreezeTrading"] = orig_mod
+
+            self.assertEqual(Path(observed["cwd"]).resolve(), runtime_dir.resolve())
+            self.assertEqual(Path(observed["data_dir"]).resolve(), runtime_dir.resolve())
+            self.assertEqual(observed["api_key"], "K")
+            self.assertEqual(observed["api_secret"], "S")
+            self.assertEqual(observed["session_token"], "T")
+            self.assertIsNone(os.environ.get("JSR_DATA_DIR"))
+            self.assertIsNone(os.environ.get("BREEZE_API_KEY"))
+            self.assertIsNone(os.environ.get("BREEZE_API_SECRET"))
+            self.assertIsNone(os.environ.get("BREEZE_SESSION_TOKEN"))
 
 
 if __name__ == "__main__":
