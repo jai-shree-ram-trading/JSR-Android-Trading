@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import sys
 import threading
 import time
@@ -25,6 +26,18 @@ _STATE = {
     "return_code": None,
     "live_locked": True,
 }
+_RUNTIME_DATA_DIR: Path | None = None
+_RUNTIME_CREDENTIALS: dict[str, str] = {}
+_CREDENTIAL_ENV_KEYS = (
+    "BREEZE_API_KEY",
+    "BREEZE_API_SECRET",
+    "BREEZE_SESSION_TOKEN",
+)
+_MUTABLE_REL_PATHS = (
+    "app_modules/user_default_config.json",
+    "Data/AI_Industry_Trader/Config.json",
+    "Config/NSE50.csv",
+)
 _WORKER = None
 _ALLOWED_UNIVERSES = {"NSE50", "NSE100", "NSE200", "NSE500", "NSE_ALL_EQ"}
 _ALLOWED_INTERVALS = {"1minute", "1second", "full", "hybrid"}
@@ -34,6 +47,74 @@ _BLOCKED_LIVE_ARGS = {
     "--auto-industry-live-market",
     "--i-understand-live",
 }
+
+
+def configure_runtime(
+    data_dir: str | None = None,
+    api_key: str | None = None,
+    api_secret: str | None = None,
+    session_token: str | None = None,
+) -> str:
+    """Configure writable Android storage and in-memory Breeze credentials.
+
+    Credentials are kept strictly in process memory for the active worker call
+    and are never written to disk, JSON configs, logs, or status payloads.
+    """
+    global _RUNTIME_DATA_DIR
+    with _LOCK:
+        if data_dir is not None:
+            cleaned_dir = str(data_dir).strip()
+            if not cleaned_dir:
+                raise ValueError("data_dir cannot be empty.")
+            target = Path(cleaned_dir).expanduser().resolve()
+            target.mkdir(parents=True, exist_ok=True)
+            _seed_mutable_files(target)
+            _RUNTIME_DATA_DIR = target
+
+        for env_key, raw_value in (
+            ("BREEZE_API_KEY", api_key),
+            ("BREEZE_API_SECRET", api_secret),
+            ("BREEZE_SESSION_TOKEN", session_token),
+        ):
+            if raw_value is None:
+                continue
+            value = str(raw_value).strip()
+            if value:
+                _RUNTIME_CREDENTIALS[env_key] = value
+            else:
+                _RUNTIME_CREDENTIALS.pop(env_key, None)
+
+        return json.dumps({
+            "data_dir_configured": _RUNTIME_DATA_DIR is not None,
+            "data_dir": str(_RUNTIME_DATA_DIR) if _RUNTIME_DATA_DIR else None,
+            "credentials_present": {
+                key: bool(_RUNTIME_CREDENTIALS.get(key))
+                for key in _CREDENTIAL_ENV_KEYS
+            },
+            "live_locked": True,
+        }, ensure_ascii=False)
+
+
+def clear_runtime_credentials() -> str:
+    """Clear any in-memory Breeze credentials immediately."""
+    with _LOCK:
+        _RUNTIME_CREDENTIALS.clear()
+        return json.dumps({
+            "credentials_present": {key: False for key in _CREDENTIAL_ENV_KEYS},
+            "live_locked": True,
+        }, ensure_ascii=False)
+
+
+def _seed_mutable_files(target_dir: Path) -> None:
+    """Copy default mutable config/data files once from read-only APK assets."""
+    if not _ENGINE_DIR.is_dir():
+        return
+    for rel in _MUTABLE_REL_PATHS:
+        src = _ENGINE_DIR / rel
+        dst = target_dir / rel
+        if src.is_file() and not dst.exists():
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
 
 
 def _iso_day(value: str) -> str:
@@ -63,6 +144,8 @@ def _run_allowlisted(mode: str, args: list[str]) -> str:
             raise RuntimeError("Another JSR engine task is already running.")
         if not _ENGINE_FILE.is_file():
             raise RuntimeError("Original BreezeTrading.py is missing from the packaged engine.")
+        runtime_dir = _RUNTIME_DATA_DIR
+        credentials_snapshot = dict(_RUNTIME_CREDENTIALS)
         _STATE.update(
             status="STARTING",
             mode=mode,
@@ -76,10 +159,18 @@ def _run_allowlisted(mode: str, args: list[str]) -> str:
         def worker() -> None:
             old_argv = list(sys.argv)
             old_cwd = os.getcwd()
+            old_env = {k: os.environ.get(k) for k in (*_CREDENTIAL_ENV_KEYS, "JSR_DATA_DIR")}
             try:
                 if str(_ENGINE_DIR) not in sys.path:
                     sys.path.insert(0, str(_ENGINE_DIR))
-                os.chdir(str(_ENGINE_DIR))
+                if runtime_dir is not None:
+                    runtime_dir.mkdir(parents=True, exist_ok=True)
+                    os.environ["JSR_DATA_DIR"] = str(runtime_dir)
+                    os.chdir(str(runtime_dir))
+                else:
+                    os.chdir(str(_ENGINE_DIR))
+                for key, value in credentials_snapshot.items():
+                    os.environ[key] = value
                 import BreezeTrading
                 sys.argv = [str(_ENGINE_FILE)] + list(args)
                 with _LOCK:
@@ -91,6 +182,12 @@ def _run_allowlisted(mode: str, args: list[str]) -> str:
                 with _LOCK:
                     _STATE.update(status="ERROR", message=f"{type(exc).__name__}: {exc}", return_code=1)
             finally:
+                credentials_snapshot.clear()
+                for key, previous in old_env.items():
+                    if previous is None:
+                        os.environ.pop(key, None)
+                    else:
+                        os.environ[key] = previous
                 sys.argv = old_argv
                 os.chdir(old_cwd)
                 with _LOCK:
@@ -156,9 +253,14 @@ def get_engine_summary() -> str:
             live_locked = False
     with _LOCK:
         state_copy = dict(_STATE)
+        runtime_dir = str(_RUNTIME_DATA_DIR) if _RUNTIME_DATA_DIR else None
+        creds_present = {key: bool(_RUNTIME_CREDENTIALS.get(key)) for key in _CREDENTIAL_ENV_KEYS}
     return json.dumps({
         "engine_present": engine_present,
         "live_execution_locked": live_locked,
+        "data_dir_configured": runtime_dir is not None,
+        "data_dir": runtime_dir,
+        "credentials_present": creds_present,
         "allowed_universes": sorted(_ALLOWED_UNIVERSES),
         "allowed_intervals": sorted(_ALLOWED_INTERVALS),
         "state": state_copy,
