@@ -7,8 +7,6 @@ on:
       - ".github/workflows/android-paper-apk.yml"
       - "scripts/**/*.py"
       - "scripts/*.py"
-      - "scripts/**/*.sh"
-      - "scripts/*.sh"
   workflow_dispatch:
 
 permissions:
@@ -55,12 +53,36 @@ jobs:
           mkdir -p app/src/main/python/android_bridge
           cp "$GITHUB_WORKSPACE/scripts/mobile_engine_bridge.py" app/src/main/python/android_bridge/mobile_engine_bridge.py
           python -m py_compile app/src/main/python/android_bridge/mobile_engine_bridge.py
-          echo "Installed Android bridge: Historical Replay, Historical Backtest, Live-market PAPER only"
+          echo "Installed Android bridge: Historical Replay, Historical Backtest, AI Industry PAPER, Live-market PAPER only"
 
-      - name: Test PAPER configuration safety bridge
+      - name: Verify Android manifest network permissions
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          grep -q 'android.permission.INTERNET' app/src/main/AndroidManifest.xml
+          grep -q 'android.permission.ACCESS_NETWORK_STATE' app/src/main/AndroidManifest.xml
+          echo "PASS: INTERNET and ACCESS_NETWORK_STATE permissions present"
+
+      - name: Test PAPER configuration & mobile bridge safety
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
           python -m unittest discover -s "$GITHUB_WORKSPACE/scripts/tests" -p 'test_*.py' -v
+
+      - name: Run original engine static readiness gate
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          PYTHONPATH=app/src/main/python python - <<'PY'
+          import json
+          from android_bridge.original_engine_gate import inspect_original_engine
+          result = inspect_original_engine()
+          print(json.dumps(result, indent=2))
+          if not result["engine_bundle_present"]:
+              raise SystemExit("FAIL: original engine bundle incomplete")
+          if not result["live_execution_locked"]:
+              raise SystemExit("FAIL: LIVE_EXECUTION_CERTIFIED = False invariant missing")
+          if result["windows_api_blocks_paper_static_path"]:
+              raise SystemExit("FAIL: Windows-only API blocks static PAPER path")
+          print("PASS: static engine gate verified")
+          PY
 
       - name: Install Shri Ram launcher icon
         working-directory: ${{ env.PROJECT_DIR }}
@@ -77,6 +99,7 @@ jobs:
           target = target_dir / "jsr_ram_lalla.png"
           target.write_bytes(source.read_bytes())
           manifest = root / "AndroidManifest.xml"
+          ET.register_namespace("android", "http://schemas.android.com/apk/res/android")
           tree = ET.parse(manifest)
           app = tree.getroot().find("application")
           if app is None:
@@ -89,73 +112,22 @@ jobs:
           print("Manifest icon and roundIcon now point to @drawable/jsr_ram_lalla")
           PY
 
-      - name: Inspect Android app integration points
-        working-directory: ${{ env.PROJECT_DIR }}
-        run: |
-          echo "=== PROJECT FILES ==="
-          find app/src -maxdepth 6 -type f | sort
-          echo "=== BREEZE / MARKET DATA / CREDENTIAL REFERENCES ==="
-          grep -R -n -i -E 'breeze|market.?data|quote|api.?key|api.?secret|session.?token|not connected|not loaded|portfolio' app/src --include='*.py' --include='*.kt' --include='*.java' --include='*.xml' | head -n 400 || true
-          echo "=== PYTHON ENTRYPOINTS ==="
-          find app/src/main/python -maxdepth 3 -type f -print 2>/dev/null | sort
-
-      - name: Audit original strategy configuration and launcher icon
-        working-directory: ${{ env.PROJECT_DIR }}
-        run: |
-          echo "=== STRATEGY CONFIG CANDIDATES ==="
-          grep -R -n -i -E 'max.?loss|haircut|multiplier|swing|trading.?universe|historical.?mode|paper.?mode|cnc|strategy.?condition|entry.?condition|exit.?condition|stop.?loss|target' app/src/main/python/original_engine --include='*.py' --include='*.json' --include='*.yaml' --include='*.yml' --include='*.toml' --include='*.ini' --include='*.cfg' | head -n 500 || true
-          echo "=== CONFIG FILES ==="
-          find app/src/main/python/original_engine -type f | grep -Ei 'config|setting|param|strategy|rule' | sort || true
-          echo "=== LAUNCHER ICON MANIFEST ==="
-          grep -n -E 'application|activity|icon|roundIcon' app/src/main/AndroidManifest.xml || true
-          echo "=== AVAILABLE RAM LALLA / LAUNCHER ASSETS ==="
-          find app/src/main -type f | grep -Ei 'ram.?lalla|ic_launcher|mipmap|drawable' | sort || true
-      - name: Extract verified strategy defaults for review
+      - name: Enable x86_64 alongside arm64-v8a for CI emulator compatibility
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
           python - <<'PY'
-          import json, re
           from pathlib import Path
-          base = Path("app/src/main/python/original_engine")
-          candidates = [
-              base / "app_modules/user_default_config.json",
-              base / "Data/AI_Industry_Trader/Config.json",
-          ]
-          def safe(value, key=""):
-              if re.search(r"api.?key|secret|token|password|credential|session|auth", key, re.I):
-                  return "[REDACTED]"
-              if isinstance(value, dict):
-                  return {str(k): safe(v, str(k)) for k, v in value.items()}
-              if isinstance(value, list):
-                  return [safe(v, key) for v in value[:100]]
-              return value
-          for path in candidates:
-              print(f"=== VERIFIED CONFIG: {path} ===")
-              if not path.is_file():
-                  print("NOT FOUND")
-                  continue
-              try:
-                  data = json.loads(path.read_text(encoding="utf-8"))
-              except Exception as exc:
-                  print(f"Could not parse JSON: {exc}")
-                  continue
-              print(json.dumps(safe(data), indent=2, ensure_ascii=False)[:30000])
-          print("=== STRATEGY SOURCE MATCHES (context) ===")
-          terms = re.compile(r"max.?loss|haircut|multiplier|swing|trading.?universe|historical.?mode|paper.?mode|cnc|entry.?condition|exit.?condition|stop.?loss|target", re.I)
-          count = 0
-          for path in base.rglob("*.py"):
-              try:
-                  lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()
-              except OSError:
-                  continue
-              for i, line in enumerate(lines):
-                  if terms.search(line) and not re.search(r"password|secret|api.?key|token", line, re.I):
-                      print(f"{path}:{i+1}: {line.strip()[:240]}")
-                      count += 1
-                      if count >= 250:
-                          break
-              if count >= 250:
-                  break
+          p = Path("app/build.gradle.kts")
+          s = p.read_text(encoding="utf-8")
+          old = 'ndk { abiFilters += listOf("arm64-v8a") }'
+          new = 'ndk { abiFilters += listOf("arm64-v8a", "x86_64") }'
+          if old in s:
+              p.write_text(s.replace(old, new, 1), encoding="utf-8")
+              print("Updated abiFilters to include x86_64 for emulator verification alongside arm64-v8a.")
+          elif '"x86_64"' in s:
+              print("x86_64 already enabled in abiFilters.")
+          else:
+              raise SystemExit("Could not locate abiFilters block in app/build.gradle.kts")
           PY
 
       - name: Verify Android-compatible NumPy pin
@@ -183,22 +155,13 @@ jobs:
                   except (UnicodeDecodeError, OSError):
                       continue
                   updated = source.replace("pandas==2.2.3", "pandas==2.1.3")
-                  updated = updated.replace('pandas\\\'==2.2.3', 'pandas\\\'==2.1.3')
+                  updated = updated.replace("pandas\\'==2.2.3", "pandas\\'==2.1.3")
                   if updated != source:
                       path.write_text(updated)
                       replacements += 1
                       print(f"Updated pandas pin in {path}")
           if replacements == 0:
-              print("No exact pandas==2.2.3 pin found; printing pandas declarations for diagnosis.")
-              for root in roots:
-                  for path in root.rglob("*"):
-                      if path.is_file() and path.suffix in {".txt", ".toml", ".gradle", ".kts"}:
-                          try:
-                              for line_no, line in enumerate(path.read_text().splitlines(), 1):
-                                  if "pandas" in line.lower():
-                                      print(f"{path}:{line_no}: {line}")
-                          except (UnicodeDecodeError, OSError):
-                              pass
+              print("No exact pandas==2.2.3 pin found.")
           PY
 
       - name: Pin Breeze Connect to Chaquopy-index version
@@ -256,25 +219,6 @@ jobs:
         working-directory: ${{ env.PROJECT_DIR }}
         run: gradle --no-daemon --stacktrace assembleDebug
 
-      - name: Diagnose packaged Python engine
-        working-directory: ${{ env.PROJECT_DIR }}
-        run: |
-          echo "=== VERIFIER SOURCE ==="
-          if [ -f scripts/verify_apk_contents.py ]; then sed -n '1,260p' scripts/verify_apk_contents.py; else echo "Verifier not found"; fi
-          echo "=== CHAQUOPY GRADLE CONFIG ==="
-          sed -n '1,260p' app/build.gradle.kts
-          echo "=== APK PYTHON PAYLOAD ==="
-          python - <<'PY'
-          import glob, zipfile
-          apks = glob.glob("app/build/outputs/apk/debug/*.apk")
-          if not apks:
-              raise SystemExit("No debug APK found")
-          with zipfile.ZipFile(apks[0]) as z:
-              names = z.namelist()
-              matches = [n for n in names if any(x in n.lower() for x in ("breezetrading", "chaquopy", "original_engine"))]
-              print("\\n".join(matches) if matches else "NO MATCHING PYTHON ENGINE ENTRIES")
-          PY
-
       - name: Verify APK contents
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
@@ -288,25 +232,13 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Export UI source for integration review
-        working-directory: ${{ env.PROJECT_DIR }}
-        run: |
-          echo "=== MAIN ACTIVITY SOURCE ==="
-          sed -n '1,260p' app/src/main/java/com/jsr/trading/MainActivity.kt
-          echo "=== APP GRADLE ==="
-          sed -n '1,220p' app/build.gradle.kts
-
   ui-smoke-test:
     needs: build
-    # Use the x86_64 Linux runner and allow extra time for the Android system image's first boot.
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
       ANDROID_I_WANT_MY_TCG: "yes"
     steps:
-      - name: Check out smoke-test script
-        uses: actions/checkout@v4
-
       - name: Download the already-built APK
         uses: actions/download-artifact@v4
         with:
@@ -323,7 +255,70 @@ jobs:
           emulator-boot-timeout: 900
           emulator-options: -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect
           disable-animations: true
-          script: bash "$GITHUB_WORKSPACE/scripts/android_emulator_smoke.sh"
+          script: |
+            set -euo pipefail
+            test -s apk/app-debug.apk
+            PKG="$("${ANDROID_HOME}/cmdline-tools/latest/bin/apkanalyzer" manifest application-id apk/app-debug.apk 2>/dev/null || true)"
+            if [ -z "$PKG" ]; then
+              AAPT="$(find "${ANDROID_HOME}/build-tools" -type f -name aapt | sort -V | tail -n 1)"
+              test -x "$AAPT"
+              PKG="$( "$AAPT" dump badging apk/app-debug.apk | sed -n "s/^package: name='\([^']*\)'.*/\1/p" | head -n 1 )"
+            fi
+            test -n "$PKG"
+            echo "Verified APK package id: $PKG"
+            adb wait-for-device
+            for attempt in $(seq 1 30); do
+              BOOT="$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
+              if [ "$BOOT" = "1" ] && adb shell pm list packages >/dev/null 2>&1; then
+                echo "Android package service is responsive."
+                break
+              fi
+              echo "Android services not ready (attempt $attempt/30); waiting 10 seconds."
+              sleep 10
+            done
+            adb shell pm list packages >/dev/null 2>&1 || { echo "Package Manager did not become responsive."; exit 1; }
+            installed=false
+            for attempt in 1 2 3; do
+              if adb install -r apk/app-debug.apk; then
+                installed=true
+                break
+              fi
+              echo "APK install attempt $attempt failed; reconnecting ADB and checking package service."
+              adb reconnect || true
+              adb wait-for-device
+              sleep 15
+            done
+            [ "$installed" = true ] || { echo "APK install failed after 3 attempts."; exit 1; }
+            adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1
+            sleep 20
+            adb shell uiautomator dump /sdcard/jsr-window.xml >/dev/null 2>&1 || true
+            adb pull /sdcard/jsr-window.xml jsr-emulator-window.xml >/dev/null 2>&1 || true
+            ACTIVITY_STATE="$(adb shell dumpsys activity activities | grep -F "$PKG" || true)"
+            echo "$ACTIVITY_STATE"
+            if ! echo "$ACTIVITY_STATE" | grep -Eiq 'ResumedActivity|topResumedActivity|mResumedActivity'; then
+              echo "FAIL: JSR activity is not present in the resumed/foreground activity state."
+              exit 1
+            fi
+            adb shell input keyevent 4 || true
+            sleep 3
+            FOCUS="$(adb shell dumpsys window | grep -m1 'mCurrentFocus' || true)"
+            echo "$FOCUS"
+            if ! echo "$FOCUS" | grep -F "$PKG" >/dev/null; then
+              echo "FAIL: JSR app is not the foreground window after dismissing transient system UI."
+              exit 1
+            fi
+            adb exec-out screencap -p > jsr-emulator-home.png
+            test -s jsr-emulator-home.png
+            file jsr-emulator-home.png
+            echo "PASS: app launched and home-screen screenshot captured"
+            adb shell input tap 540 310
+            sleep 3
+            adb exec-out screencap -p > jsr-emulator-strategy.png
+            test -s jsr-emulator-strategy.png
+            file jsr-emulator-strategy.png
+            echo "PASS: second UI screenshot captured after navigation interaction"
+            adb logcat -d -t 4000 > jsr-emulator-logcat.txt
+            grep -E 'FATAL EXCEPTION|Fatal signal' jsr-emulator-logcat.txt >/dev/null && { echo "Fatal app crash detected"; exit 1; } || echo "PASS: no fatal app crash signatures found"
 
       - name: Upload emulator UI evidence
         if: always()
@@ -333,8 +328,6 @@ jobs:
           path: |
             jsr-emulator-home.png
             jsr-emulator-window.xml
-            jsr-home.xml
-            jsr-strategy.xml
             jsr-emulator-strategy.png
             jsr-emulator-logcat.txt
           if-no-files-found: ignore
