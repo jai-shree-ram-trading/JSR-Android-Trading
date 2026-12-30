@@ -235,10 +235,17 @@ jobs:
   ui-smoke-test:
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-    env:
-      ANDROID_I_WANT_MY_TCG: "yes"
+    timeout-minutes: 25
     steps:
+      - name: Enable KVM hardware acceleration
+                run: |
+          if [ -e /dev/kvm ]; then
+            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+            sudo udevadm control --reload-rules
+            sudo udevadm trigger --name-match=kvm
+            ls -la /dev/kvm
+          fi
+
       - name: Download the already-built APK
         uses: actions/download-artifact@v4
         with:
