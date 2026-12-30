@@ -169,7 +169,7 @@ for index, (tab, marker) in enumerate(screens, 1):
     if not find_text(marker):
         # Some headings include a dynamic suffix; allow exact substring match.
         xml = Path("evidence/current-window.xml").read_text(errors="ignore")
-       if marker not in xml and marker.replace("&", "&amp;") not in xml:
+        if marker not in xml and marker.replace("&", "&amp;") not in xml:
             raise SystemExit(f"FAIL: {tab} opened but expected screen marker is missing: {marker}")
     safe = "".join(ch.lower() if ch.isalnum() else "-" for ch in tab).strip("-")
     with open(f"evidence/jsr-screen-{index:02d}-{safe}.png", "wb") as out:
