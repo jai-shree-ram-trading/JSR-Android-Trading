@@ -299,6 +299,8 @@ jobs:
     # Use the Intel macOS runner with a matching x86_64 Android system image; the ARM64 runner failed to boot the emulator.
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      ANDROID_I_WANT_MY_TCG: "yes"
     steps:
       - name: Download the already-built APK
         uses: actions/download-artifact@v4
