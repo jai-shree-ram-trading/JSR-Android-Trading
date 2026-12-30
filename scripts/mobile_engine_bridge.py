@@ -105,6 +105,30 @@ def clear_runtime_credentials() -> str:
         }, ensure_ascii=False)
 
 
+def _redirect_engine_paths(mod, runtime_dir: Path) -> None:
+    """Redirect BreezeTrading writable paths into Android filesDir without editing engine source."""
+    cfg = runtime_dir / "Config"
+    app_data = runtime_dir / "Data"
+    cfg.mkdir(parents=True, exist_ok=True)
+    app_data.mkdir(parents=True, exist_ok=True)
+    hist_cache = app_data / "Historical_Data"
+    ytd_cache = hist_cache / "2_YTD_Historical_Data"
+    updates = {
+        "ROOT": runtime_dir,
+        "CONFIG_DIR": cfg,
+        "APP_DATA": app_data,
+        "HISTORICAL_CACHE": hist_cache,
+        "ONE_SHARE_HISTORICAL_CACHE": hist_cache / "1_One_Share",
+        "YTD_HISTORICAL_CACHE": ytd_cache,
+        "HISTORICAL_YEAR_DIR": ytd_cache,
+        "HISTORICAL_MONTH_DIR": ytd_cache,
+        "MONTHLY_WORKBOOK_DIR": ytd_cache,
+    }
+    for attr, target in updates.items():
+        if hasattr(mod, attr):
+            setattr(mod, attr, target)
+
+
 def _seed_mutable_files(target_dir: Path) -> None:
     """Copy default mutable config/data files once from read-only APK assets."""
     if not _ENGINE_DIR.is_dir():
@@ -172,6 +196,8 @@ def _run_allowlisted(mode: str, args: list[str]) -> str:
                 for key, value in credentials_snapshot.items():
                     os.environ[key] = value
                 import BreezeTrading
+                if runtime_dir is not None:
+                    _redirect_engine_paths(BreezeTrading, runtime_dir)
                 sys.argv = [str(_ENGINE_FILE)] + list(args)
                 with _LOCK:
                     _STATE.update(status="RUNNING", message="Original JSR engine is running")
