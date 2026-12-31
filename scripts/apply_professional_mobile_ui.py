@@ -257,9 +257,24 @@ class MainActivity : Activity() {
     private var breezeSnapshot: JSONObject? = null
     private var breezeFetching = false
     private var breezeFetchError: String? = null
+    private var engineTaskState: String = "IDLE"
+    private var engineTaskMessage: String = "Ready"
     private var ciSkipLoginGate = false
     private var loginSessionInput: EditText? = null
     private var showSecretsOnGate = false
+    private var calYear: Int = Calendar.getInstance(TimeZone.getTimeZone("Asia/Kolkata")).get(Calendar.YEAR)
+    private var calMonth: Int = Calendar.getInstance(TimeZone.getTimeZone("Asia/Kolkata")).get(Calendar.MONTH)
+    private val autoRefreshHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var isResumed = false
+    private val autoRefreshRunnable = object : Runnable {
+        override fun run() {
+            if (isResumed && hasTodayBreezeSession() && !breezeFetching &&
+                selectedTab in setOf("Dashboard", "Market Watch", "Portfolio")) {
+                fetchLiveBreezeSnapshot(silent = true, fastOnly = (selectedTab != "Portfolio"))
+            }
+            if (isResumed) autoRefreshHandler.postDelayed(this, 3000L)
+        }
+    }
 
     // Royal Jai Shree Ram Saffron · Gold · Obsidian broker-grade palette
     private val bg = Color.rgb(18, 10, 5)
@@ -806,7 +821,7 @@ class MainActivity : Activity() {
         if (breezeFetching) {
             sumHead.addView(pillBadge("FETCHING…", amber, amberSoft))
         } else if (snap != null && snap.optBoolean("ok", false)) {
-            sumHead.addView(pillBadge("● LIVE $snapTime", green, greenSoft))
+            sumHead.addView(pillBadge("● LIVE $snapTime · 3s", green, greenSoft))
         }
         summary.addView(sumHead)
         summary.addView(label(formatInr(primaryBalance), 30, white, true).apply { setPadding(0, dp(2), 0, dp(2)) })
@@ -830,26 +845,6 @@ class MainActivity : Activity() {
             summary.addView(actionButton(if (breezeFetching) "FETCHING LIVE DATA…" else "REFRESH LIVE BREEZE DATA", cyan, bg) {
                 if (!breezeFetching) fetchLiveBreezeSnapshot(silent = false)
             })
-        }
-        val diag = snap?.optJSONObject("diagnostics")
-        if (diag != null) {
-            val diagCard = card()
-            diagCard.addView(label("BREEZE API DIAGNOSTICS", 10, cyan, true))
-            diagCard.addView(label("Session: ${diag.optString("session", "unknown")}  ·  Funds: ${diag.optString("funds", "unknown")}  ·  Holdings: ${diag.optString("holdings", "unknown")}", 11, white, false).apply {
-                setPadding(0, dp(6), 0, 0)
-            })
-            val indexDiag = diag.optJSONObject("indices")
-            val quoteDiag = diag.optJSONObject("quotes")
-            diagCard.addView(label("Indices: ${indexDiag?.toString() ?: "not reported"}", 10, muted, false).apply {
-                setPadding(0, dp(4), 0, 0)
-            })
-            if (quoteDiag != null) {
-                val okQuotes = quoteDiag.keys().asSequence().count { quoteDiag.optString(it) == "ok" }
-                diagCard.addView(label("Watchlist quotes: $okQuotes/${quoteDiag.length()} successful", 10, muted, false).apply {
-                    setPadding(0, dp(4), 0, 0)
-                })
-            }
-            content.addView(diagCard)
         }
         content.addView(summary)
 
@@ -900,6 +895,9 @@ class MainActivity : Activity() {
             selectTab("Orders")
         })
         actions.addView(actionButton("START LIVE MARKET · PAPER ONLY", panelAlt, white, border) { startBridgePaper() })
+        if (engineTaskState in setOf("STARTING", "RUNNING", "ALREADY_RUNNING")) {
+            actions.addView(actionButton("STOP / RESET ENGINE TASK ($engineTaskState)", stopBg, white, stopBorder) { stopBridgeTask() })
+        }
         actions.addView(actionButton("HISTORICAL REPLAY", panelAlt, white, border) { selectTab("Replay") })
         actions.addView(actionButton("HISTORICAL BACKTEST", panelAlt, white, border) { selectTab("Backtest") })
         actions.addView(actionButton("CHECK ENGINE BRIDGE STATUS", panelAlt, white, border) { refreshBridgeStatus() })
@@ -910,7 +908,9 @@ class MainActivity : Activity() {
         val quotesObj = breezeSnapshot?.optJSONObject("quotes")
         val header = card()
         header.addView(label("NSE 50 WATCHLIST", 16, white, true))
-        header.addView(label("Source: original_engine/Config/NSE50.csv · Top 12 quotes auto-fetch live via read-only Breeze REST API; remaining show '—'.", 11, muted, false).apply {
+        val mwTime = breezeSnapshot?.optString("timestamp", "")?.takeIf { it.isNotBlank() }.orEmpty()
+        val mwCount = quotesObj?.length() ?: 0
+        header.addView(label("Top 20 NSE50 quotes auto-refresh every 3s via parallel Breeze REST v1 (mapped stock codes) · Live loaded: $mwCount" + (if (mwTime.isNotBlank()) " · $mwTime" else ""), 11, if (mwCount > 0) green else muted, false).apply {
             setPadding(0, dp(5), 0, 0)
         })
         if (hasTodayBreezeSession()) {
@@ -962,14 +962,18 @@ class MainActivity : Activity() {
         })
         box.addView(label("1. Industry ID  →  2. Analysis  →  3. Shortlist  →  4. Comparison  →  5. Valuation & PAPER Execution", 12, white, false))
         box.addView(actionButton("START AI INDUSTRY · PAPER ONLY", cyan, bg) { startBridgeAiPaper() })
-        box.addView(actionButton("EDIT AI INDUSTRY CONFIG", panelAlt, white, border) {
+        if (engineTaskState in setOf("STARTING", "RUNNING", "ALREADY_RUNNING")) {
+            box.addView(actionButton("STOP / RESET ENGINE TASK ($engineTaskState)", stopBg, white, stopBorder) { stopBridgeTask() })
+        }
+        box.addView(actionButton("OPEN RAW AI JSON IN STRATEGIES", panelAlt, white, border) {
             configProfile = "ai_industry"
+            showRawStrategyJson = true
             selectTab("Strategies")
         })
         content.addView(box)
 
-        content.addView(sectionTitle("AI STRATEGY LOGIC BOXES"))
-        content.addView(configLogicBoxGrid("strategy_ai_industry_config.json", maxBoxes = 16))
+        content.addView(sectionTitle("AI STRATEGY LOGIC BOXES (TAP ANY BOX TO EDIT)"))
+        content.addView(editableConfigLogicBoxGrid("ai_industry", "strategy_ai_industry_config.json", maxBoxes = 24))
 
         content.addView(sectionTitle("PACKAGED AI CONFIG SNAPSHOT"))
         val cfgCard = card()
@@ -979,35 +983,57 @@ class MainActivity : Activity() {
 
     private fun renderPortfolio() {
         val holdingsArr = breezeSnapshot?.optJSONArray("holdings")
+        val holdingsErr = breezeSnapshot?.optString("holdings_error", "")?.takeIf { it.isNotBlank() && it != "null" }
         var totalInvested = 0.0
+        var totalCurrent = 0.0
         var hasInvested = false
+        var hasCurrent = false
         if (holdingsArr != null) {
             for (i in 0 until holdingsArr.length()) {
                 val h = holdingsArr.optJSONObject(i) ?: continue
-                if (!h.isNull("quantity") && !h.isNull("average_price")) {
-                    totalInvested += h.optDouble("quantity") * h.optDouble("average_price")
+                val q = if (!h.isNull("quantity")) h.optDouble("quantity") else 0.0
+                if (q > 0 && !h.isNull("average_price")) {
+                    totalInvested += q * h.optDouble("average_price")
                     hasInvested = true
+                }
+                if (q > 0 && !h.isNull("ltp")) {
+                    totalCurrent += q * h.optDouble("ltp")
+                    hasCurrent = true
                 }
             }
         }
+        val totalPnl = if (hasInvested && hasCurrent) totalCurrent - totalInvested else null
 
         val box = card()
         box.addView(label("PORTFOLIO & POSITIONS", 16, white, true))
         box.addView(label(
-            if (holdingsArr != null) "Loaded ${holdingsArr.length()} holdings from read-only Breeze account."
-            else "Awaiting verified account & equity ledger data.",
+            when {
+                holdingsErr != null && (holdingsArr == null || holdingsArr.length() == 0) -> "Breeze holdings error: $holdingsErr"
+                holdingsArr != null && holdingsArr.length() > 0 -> "Loaded ${holdingsArr.length()} holdings from read-only Breeze account."
+                holdingsArr != null && breezeSnapshot?.optBoolean("ok", false) == true -> "Connected to Breeze · 0 equity holdings found in NSE portfolio/demat."
+                else -> "Awaiting verified account & equity ledger data."
+            },
             12,
-            if (holdingsArr != null) green else amber,
+            when {
+                holdingsErr != null && (holdingsArr == null || holdingsArr.length() == 0) -> red
+                holdingsArr != null && holdingsArr.length() > 0 -> green
+                else -> amber
+            },
             true,
         ).apply {
             setPadding(0, dp(7), 0, dp(4))
         })
-        box.addView(label("Read-only view from ICICI Breeze get_portfolio_holdings(). Zero real orders can be placed from this APK.", 11, muted, false))
+        box.addView(label("Read-only view from ICICI Breeze /portfolioholdings (NSE) + /dematholdings fallback.", 11, muted, false))
         val mRow = row().apply { setPadding(0, dp(14), 0, 0) }
-        mRow.addView(metric("HOLDINGS COUNT", holdingsArr?.length()?.toString() ?: "—", if (holdingsArr != null) "Breeze" else "Not loaded"), weightParams())
+        mRow.addView(metric("HOLDINGS", holdingsArr?.length()?.toString() ?: "—", if (holdingsArr != null) "Breeze" else "Pending"), weightParams())
         mRow.addView(spaceW(10))
-        mRow.addView(metric("INVESTED VALUE", if (hasInvested) formatInr(totalInvested) else "—", if (hasInvested) "Avg cost" else "Not connected"), weightParams())
+        mRow.addView(metric("INVESTED", if (hasInvested) formatInr(totalInvested) else "—", if (hasInvested) "Avg cost" else "—"), weightParams())
         box.addView(mRow)
+        val mRow2 = row().apply { setPadding(0, dp(10), 0, 0) }
+        mRow2.addView(metric("CURRENT VALUE", if (hasCurrent) formatInr(totalCurrent) else "—", if (hasCurrent) "Live LTP" else "—"), weightParams())
+        mRow2.addView(spaceW(10))
+        mRow2.addView(metric("UNREALIZED P&L", if (totalPnl != null) (if (totalPnl >= 0) "+" else "") + formatInr(totalPnl) else "—", if (totalPnl != null) (if (totalPnl >= 0) "Profit" else "Loss") else "—"), weightParams())
+        box.addView(mRow2)
         if (hasTodayBreezeSession()) {
             box.addView(actionButton(if (breezeFetching) "FETCHING HOLDINGS…" else "REFRESH PORTFOLIO HOLDINGS", cyan, bg) {
                 if (!breezeFetching) fetchLiveBreezeSnapshot(silent = false)
@@ -1030,10 +1056,26 @@ class MainActivity : Activity() {
                     layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) }
                 }
                 rowView.addView(label("$code  ·  Qty $qty", 12, white, true), weightParams())
-                rowView.addView(label("Avg $avg  ·  LTP $ltp", 11, muted, false))
+                val pnlVal = if (!h.isNull("pnl")) h.optDouble("pnl") else null
+                val pnlStr = if (pnlVal != null) (if (pnlVal >= 0) "+" else "") + "₹" + String.format(Locale.US, "%,.2f", pnlVal) else ""
+                val rightCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.END }
+                rightCol.addView(label("Avg $avg · LTP $ltp", 11, muted, false))
+                if (pnlStr.isNotBlank()) rightCol.addView(label(pnlStr, 11, if (pnlVal!! >= 0) green else red, true))
+                rowView.addView(rightCol)
                 hCard.addView(rowView)
             }
             content.addView(hCard)
+        } else if (holdingsArr != null && holdingsArr.length() == 0 && breezeSnapshot?.optBoolean("ok", false) == true) {
+            val emptyCard = card()
+            emptyCard.addView(label("No Equity Holdings Returned", 13, white, true))
+            emptyCard.addView(label(
+                if (holdingsErr != null) "Breeze returned: $holdingsErr"
+                else "If you hold shares in Demat/Mutual Funds/F&O, tap Refresh Holdings above. Breeze NSE equity portfolio returned 0 rows.",
+                11,
+                muted,
+                false,
+            ).apply { setPadding(0, dp(4), 0, 0) })
+            content.addView(emptyCard)
         }
     }
 
@@ -1120,7 +1162,7 @@ class MainActivity : Activity() {
             "FADE" -> "3. FADE TRADE  ·  SPIKEFADE & GAP FADE"
             else -> "4. SWING TRADE  ·  Q5 SHARPEMOM DELIVERY"
         }
-        content.addView(sectionTitle(groupLabel))
+        content.addView(sectionTitle("$groupLabel  ·  TAP ANY BOX TO EDIT"))
         content.addView(strategyGroupLogicBoxes(strategyGroup))
 
         // Collapsible raw JSON editor (Main Strategy & AI Industry Trader)
@@ -1145,13 +1187,108 @@ class MainActivity : Activity() {
         content.addView(rawCard)
     }
 
-    private fun strategyGroupLogicBoxes(group: String): LinearLayout {
-        val json = try {
-            val raw = assets.open("strategy_main_config.json").bufferedReader(Charsets.UTF_8).use { it.readText() }
-            JSONObject(raw)
+    private fun loadEditableConfigObject(profile: String, fallbackAsset: String): JSONObject {
+        try {
+            val liveRaw = configCall("load", profile)
+            if (liveRaw.trim().startsWith("{")) return JSONObject(liveRaw)
+        } catch (_: Exception) {}
+        return try {
+            val raw = assets.open(fallbackAsset).bufferedReader(Charsets.UTF_8).use { it.readText() }.trim()
+            if (raw.startsWith("{")) {
+                JSONObject(raw)
+            } else {
+                val arr = JSONArray(raw)
+                val out = JSONObject()
+                for (i in 0 until arr.length()) {
+                    val row = arr.optJSONObject(i) ?: continue
+                    val k = row.optString("key", "")
+                    if (k.isNotBlank() && k != "__SECTION__") out.put(k, row.opt("value"))
+                }
+                out
+            }
         } catch (_: Exception) {
             JSONObject()
         }
+    }
+
+    private fun openEditConfigDialog(profile: String, key: String, title: String, json: JSONObject, onSaved: () -> Unit) {
+        if (key.equals("live_enabled", ignoreCase = true)) {
+            showBridgeResult("LIVE Permanently Locked", "LIVE real-money trading is permanently disabled (LIVE_EXECUTION_CERTIFIED = False) in this Android APK. Use the Windows Static-IP VPS kit for live trading.")
+            return
+        }
+        if (key.equals("paper_enabled", ignoreCase = true)) {
+            showBridgeResult("PAPER Mode Required", "PAPER mode must stay enabled inside this Android APK.")
+            return
+        }
+        val currentVal = json.opt(key)
+        val rawStr = currentVal?.toString()?.trim().orEmpty()
+        val isBool = currentVal is Boolean || rawStr.equals("true", true) || rawStr.equals("false", true)
+        val isNum = currentVal is Number || rawStr.matches(Regex("^-?\d+(\.\d+)?$"))
+
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(14), dp(20), dp(6))
+        }
+        wrap.addView(label("Key: $key", 11, muted, false))
+        var switchView: Switch? = null
+        var inputView: EditText? = null
+        if (isBool) {
+            val curBool = rawStr.equals("true", true)
+            switchView = Switch(this).apply {
+                text = if (curBool) "ENABLED (TRUE)" else "DISABLED (FALSE)"
+                isChecked = curBool
+                setTextColor(white)
+                setPadding(0, dp(12), 0, dp(8))
+                setOnCheckedChangeListener { _, checked ->
+                    text = if (checked) "ENABLED (TRUE)" else "DISABLED (FALSE)"
+                }
+            }
+            wrap.addView(switchView)
+        } else {
+            inputView = EditText(this).apply {
+                setText(rawStr)
+                setTextColor(white)
+                setHintTextColor(muted)
+                background = rounded(panelAlt, 10, border, 1)
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                inputType = if (isNum) InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL or InputType.TYPE_NUMBER_FLAG_SIGNED
+                            else InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            }
+            wrap.addView(inputView, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle("Edit $title")
+            .setView(wrap)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Save") { _, _ ->
+                try {
+                    val fresh = loadEditableConfigObject(profile, if (profile == "ai_industry") "strategy_ai_industry_config.json" else "strategy_main_config.json")
+                    if (isBool && switchView != null) {
+                        fresh.put(key, switchView.isChecked)
+                    } else if (inputView != null) {
+                        val v = inputView.text.toString().trim()
+                        when {
+                            v.equals("true", true) -> fresh.put(key, true)
+                            v.equals("false", true) -> fresh.put(key, false)
+                            v.matches(Regex("^-?\d+$")) -> fresh.put(key, v.toLong())
+                            v.matches(Regex("^-?\d+\.\d+$")) -> fresh.put(key, v.toDouble())
+                            else -> fresh.put(key, v)
+                        }
+                    }
+                    if (fresh.has("live_enabled") && fresh.optBoolean("live_enabled")) fresh.put("live_enabled", false)
+                    if (fresh.has("paper_enabled")) fresh.put("paper_enabled", true)
+                    configCall("save", profile, fresh.toString(2))
+                    toast("Saved $title")
+                    onSaved()
+                } catch (e: Exception) {
+                    toast("Save failed: ${e.message}")
+                }
+            }.show()
+    }
+
+    private fun strategyGroupLogicBoxes(group: String): LinearLayout {
+        val json = loadEditableConfigObject("main", "strategy_main_config.json")
 
         val keySpecs: List<Pair<String, String>> = when (group) {
             "COMMON" -> listOf(
@@ -1228,34 +1365,49 @@ class MainActivity : Activity() {
             )
         }
 
-        val items = mutableListOf<Triple<String, String, Boolean>>()
-        for ((key, title) in keySpecs) {
-            if (!json.has(key)) {
-                items.add(Triple(title, "—", false))
-                continue
+        val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        var i = 0
+        while (i < keySpecs.size) {
+            val line = row().apply {
+                if (i > 0) layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) }
             }
-            val rawVal = json.opt(key)
-            val str = rawVal?.toString()?.trim().orEmpty()
-            val upper = str.uppercase(Locale.US)
-            val isBool = upper == "TRUE" || upper == "FALSE"
-            val ok = when {
-                key == "live_enabled" -> upper == "FALSE"
-                isBool -> upper == "TRUE"
-                str.isBlank() || str == "[]" -> false
-                else -> true
+            for (offset in 0..1) {
+                if (offset == 1) line.addView(spaceW(8))
+                if (i + offset < keySpecs.size) {
+                    val (key, title) = keySpecs[i + offset]
+                    val rawVal = if (json.has(key)) json.opt(key) else null
+                    val str = rawVal?.toString()?.trim().orEmpty()
+                    val upper = str.uppercase(Locale.US)
+                    val isBool = upper == "TRUE" || upper == "FALSE"
+                    val ok = when {
+                        key == "live_enabled" -> upper == "FALSE" || upper.isBlank()
+                        isBool -> upper == "TRUE"
+                        str.isBlank() || str == "[]" -> false
+                        else -> true
+                    }
+                    val display = when {
+                        key == "live_enabled" -> "LOCKED"
+                        !json.has(key) -> "SET"
+                        key == "gui_engine_select" -> "TRIPLE SUITE"
+                        key == "gui_swing_model" -> "Q5 SHARPEMOM"
+                        key == "swing_max_price" && (str == "0" || str == "0.0") -> "NO LIMIT"
+                        str.length > 15 -> str.take(14) + "…"
+                        str.isBlank() -> "—"
+                        else -> upper
+                    }
+                    val box = conditionBox(title, display, ok)
+                    box.setOnClickListener {
+                        openEditConfigDialog("main", key, title, json) { showTab("Strategies") }
+                    }
+                    line.addView(box, weightParams())
+                } else {
+                    line.addView(View(this), weightParams())
+                }
             }
-            val display = when {
-                key == "live_enabled" && upper == "FALSE" -> "LOCKED"
-                key == "gui_engine_select" -> "TRIPLE SUITE"
-                key == "gui_swing_model" -> "Q5 SHARPEMOM"
-                key == "swing_max_price" && (str == "0" || str == "0.0") -> "NO LIMIT"
-                str.length > 16 -> str.take(15) + "…"
-                str.isBlank() -> "—"
-                else -> upper
-            }
-            items.add(Triple(title, display, ok))
+            grid.addView(line)
+            i += 2
         }
-        return conditionBoxGrid(items)
+        return grid
     }
 
     private fun renderEditableConfig(target: LinearLayout) {
@@ -1325,13 +1477,74 @@ class MainActivity : Activity() {
     }
 
     private fun renderPnlCalendar() {
-        val cal = Calendar.getInstance()
-        val monthTitle = SimpleDateFormat("MMMM yyyy", Locale.getDefault()).format(cal.time)
+        val ist = TimeZone.getTimeZone("Asia/Kolkata")
+        val nowCal = Calendar.getInstance(ist)
+        val todayY = nowCal.get(Calendar.YEAR)
+        val todayM = nowCal.get(Calendar.MONTH)
+        val todayD = nowCal.get(Calendar.DAY_OF_MONTH)
+
+        val cal = Calendar.getInstance(ist).apply {
+            set(Calendar.YEAR, calYear)
+            set(Calendar.MONTH, calMonth)
+            set(Calendar.DAY_OF_MONTH, 1)
+        }
+        val monthTitle = SimpleDateFormat("MMMM yyyy", Locale.US).apply { timeZone = ist }.format(cal.time)
         val box = card()
-        box.addView(label("P&L CALENDAR  ·  $monthTitle", 16, white, true))
-        box.addView(label("No ledger records connected yet. Daily cells show '—' rather than fabricated P&L.", 11, muted, false).apply {
-            setPadding(0, dp(5), 0, dp(12))
+        val headRow = row()
+        headRow.addView(label("P&L CALENDAR  ·  $monthTitle", 15, white, true), weightParams())
+        headRow.addView(actionButton("TODAY", amberSoft, amber, amber) {
+            calYear = todayY
+            calMonth = todayM
+            showTab("P&L Calendar")
+        }, LinearLayout.LayoutParams(dp(76), dp(34)))
+        box.addView(headRow)
+        box.addView(label("100+ Year Interactive Calendar (2020–2130) · Tap any date for details. Zero fabricated P&L.", 11, muted, false).apply {
+            setPadding(0, dp(4), 0, dp(10))
         })
+
+        // Prev / Month Spinner / Year Spinner (2020..2130) / Next
+        val monthNames = arrayOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+        val years = (2020..2130).map { it.toString() }.toTypedArray()
+        val navRow = row().apply { setPadding(0, 0, 0, dp(10)) }
+        navRow.addView(actionButton("◀", panelAlt, white, border) {
+            calMonth--
+            if (calMonth < 0) { calMonth = 11; calYear = maxOf(2020, calYear - 1) }
+            showTab("P&L Calendar")
+        }, LinearLayout.LayoutParams(dp(44), dp(42)).apply { marginEnd = dp(6) })
+
+        val mSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, monthNames)
+            background = rounded(panelAlt, 8, border, 1)
+            setSelection(calMonth, false)
+            onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, pos: Int, id: Long) {
+                    if (pos != calMonth) { calMonth = pos; showTab("P&L Calendar") }
+                }
+                override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
+            }
+        }
+        val ySpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, years)
+            background = rounded(panelAlt, 8, border, 1)
+            val idx = (calYear - 2020).coerceIn(0, years.size - 1)
+            setSelection(idx, false)
+            onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, pos: Int, id: Long) {
+                    val chosen = 2020 + pos
+                    if (chosen != calYear) { calYear = chosen; showTab("P&L Calendar") }
+                }
+                override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
+            }
+        }
+        navRow.addView(mSpinner, LinearLayout.LayoutParams(0, dp(42), 1f).apply { marginEnd = dp(6) })
+        navRow.addView(ySpinner, LinearLayout.LayoutParams(0, dp(42), 1f).apply { marginEnd = dp(6) })
+        navRow.addView(actionButton("▶", panelAlt, white, border) {
+            calMonth++
+            if (calMonth > 11) { calMonth = 0; calYear = minOf(2130, calYear + 1) }
+            showTab("P&L Calendar")
+        }, LinearLayout.LayoutParams(dp(44), dp(42)))
+        box.addView(navRow)
+
         val daysRow = row()
         listOf("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat").forEach { d ->
             daysRow.addView(label(d, 10, cyan, true).apply { gravity = Gravity.CENTER }, weightParams())
@@ -1347,15 +1560,44 @@ class MainActivity : Activity() {
             for (slot in 0 until 7) {
                 if (!started && slot == firstDow) started = true
                 val valid = started && day <= daysInMonth
+                val isWeekend = (slot == 0 || slot == 6)
+                val thisDay = day
+                val isToday = valid && calYear == todayY && calMonth == todayM && thisDay == todayD
                 val cell = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL
                     gravity = Gravity.CENTER
                     setPadding(dp(2), dp(8), dp(2), dp(8))
-                    background = rounded(if (valid) panelAlt else panel, 8, border, if (valid) 1 else 0)
+                    background = rounded(
+                        when {
+                            isToday -> amberSoft
+                            valid && isWeekend -> panel
+                            valid -> panelAlt
+                            else -> panel
+                        },
+                        8,
+                        if (isToday) cyan else border,
+                        if (isToday) 2 else if (valid) 1 else 0,
+                    )
                 }
                 if (valid) {
-                    cell.addView(label("$day", 11, white, true).apply { gravity = Gravity.CENTER })
-                    cell.addView(label("—", 9, muted, false).apply { gravity = Gravity.CENTER })
+                    cell.addView(label("$thisDay", 11, if (isToday) amber else if (isWeekend) muted else white, true).apply { gravity = Gravity.CENTER })
+                    cell.addView(label(if (isWeekend) "OFF" else "—", 9, muted, false).apply { gravity = Gravity.CENTER })
+                    val dateStr = String.format(Locale.US, "%04d-%02d-%02d", calYear, calMonth + 1, thisDay)
+                    val dowName = listOf("Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday")[slot]
+                    cell.setOnClickListener {
+                        AlertDialog.Builder(this@MainActivity)
+                            .setTitle("$dateStr  ·  $dowName")
+                            .setMessage(
+                                if (isWeekend) "NSE Market Status: CLOSED (Weekend)
+Recorded P&L: —"
+                                else "NSE Market Status: Trading Day (09:15–15:30 IST)
+Recorded P&L: No ledger entries yet for $dateStr.
+
+Run PAPER / Historical Replay or connect the Windows VPS ledger to populate real daily P&L."
+                            )
+                            .setPositiveButton("OK", null)
+                            .show()
+                    }
                     day++
                 } else {
                     cell.addView(label("", 11, muted, false))
@@ -1568,13 +1810,51 @@ class MainActivity : Activity() {
             .setPositiveButton("OK", null).show()
     }
 
+    private fun handleEngineLaunchResult(title: String, rawJson: String) {
+        try {
+            val obj = JSONObject(rawJson)
+            val status = obj.optString("status", "UNKNOWN")
+            val msg = obj.optString("message", "Ready")
+            engineTaskState = status
+            engineTaskMessage = msg
+            if (selectedTab in setOf("Dashboard", "AI Trader")) showTab(selectedTab)
+            val b = AlertDialog.Builder(this)
+                .setTitle("$title  ·  $status")
+                .setMessage(msg + if (status == "ALREADY_RUNNING") "
+
+Tap STOP & RESET below if you want to restart." else "
+
+Note: LIVE real-money trading remains locked.")
+                .setPositiveButton("OK", null)
+            if (status in setOf("STARTING", "RUNNING", "ALREADY_RUNNING")) {
+                b.setNegativeButton("STOP & RESET") { _, _ -> stopBridgeTask() }
+            }
+            b.show()
+        } catch (_: Exception) {
+            showBridgeResult(title, rawJson)
+        }
+    }
+
+    private fun stopBridgeTask() {
+        try {
+            val res = bridgeModule().callAttr("stop_engine_task").toString()
+            engineTaskState = "IDLE"
+            engineTaskMessage = "Stopped by user"
+            if (selectedTab in setOf("Dashboard", "AI Trader")) showTab(selectedTab)
+            toast("Engine task stopped & reset")
+            showBridgeResult("Engine Reset", JSONObject(res).optString("message", "Reset complete"))
+        } catch (e: Exception) {
+            toast("Stop failed: ${e.message}")
+        }
+    }
+
     private fun startBridgePaper() {
-        try { showBridgeResult("Live market · PAPER only", bridgeMessage("paper", "NSE50")) }
+        try { handleEngineLaunchResult("Live Market (PAPER)", bridgeMessage("paper", "NSE50")) }
         catch (e: Exception) { showBridgeResult("PAPER start rejected", e.message ?: "Unknown error") }
     }
 
     private fun startBridgeAiPaper() {
-        try { showBridgeResult("AI Industry Trader · PAPER only", bridgeMessage("ai_paper", "NSE50")) }
+        try { handleEngineLaunchResult("AI Industry Trader (PAPER)", bridgeMessage("ai_paper", "NSE50")) }
         catch (e: Exception) { showBridgeResult("AI PAPER start rejected", e.message ?: "Unknown error") }
     }
 
@@ -1720,19 +2000,19 @@ class MainActivity : Activity() {
         return "₹" + String.format(Locale.US, "%,.2f", value)
     }
 
-    private fun fetchLiveBreezeSnapshot(silent: Boolean = false) {
+    private fun fetchLiveBreezeSnapshot(silent: Boolean = false, fastOnly: Boolean = false) {
         if (!hasTodayBreezeSession()) {
             if (!silent) toast("Save today's Breeze session first")
             return
         }
         breezeFetching = true
         breezeFetchError = null
-        if (selectedTab in setOf("Dashboard", "Market Watch", "Portfolio")) showTab(selectedTab)
+        if (!silent && selectedTab in setOf("Dashboard", "Market Watch", "Portfolio")) showTab(selectedTab)
         val topSymbolsJson = try {
             val raw = assets.open("nse50_symbols.json").bufferedReader(Charsets.UTF_8).use { it.readText() }
             val all = JSONArray(raw)
             val sub = JSONArray()
-            val limit = minOf(12, all.length())
+            val limit = minOf(20, all.length())
             for (i in 0 until limit) sub.put(all.getString(i))
             sub.toString()
         } catch (_: Exception) {
@@ -1741,7 +2021,7 @@ class MainActivity : Activity() {
         Thread {
             try {
                 syncRuntimeBridge(false)
-                val rawResp = bridgeModule().callAttr("fetch_breeze_snapshot", topSymbolsJson).toString()
+                val rawResp = bridgeModule().callAttr("fetch_breeze_snapshot", topSymbolsJson, fastOnly).toString()
                 val parsed = JSONObject(rawResp)
                 runOnUiThread {
                     breezeFetching = false
@@ -1804,29 +2084,73 @@ class MainActivity : Activity() {
         return grid
     }
 
+    private fun editableConfigLogicBoxGrid(profile: String, fallbackAsset: String, maxBoxes: Int = 24): LinearLayout {
+        val json = loadEditableConfigObject(profile, fallbackAsset)
+        val pairs = mutableListOf<Pair<String, String>>()
+        val keys = json.keys()
+        while (keys.hasNext() && pairs.size < maxBoxes) {
+            val k = keys.next()
+            pairs.add(k to k.replace("_", " ").uppercase(Locale.US).take(22))
+        }
+        val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        if (pairs.isEmpty()) {
+            grid.addView(conditionBox("CONFIG", "TAP RAW EDITOR", false))
+            return grid
+        }
+        var i = 0
+        while (i < pairs.size) {
+            val line = row().apply {
+                if (i > 0) layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) }
+            }
+            for (offset in 0..1) {
+                if (offset == 1) line.addView(spaceW(8))
+                if (i + offset < pairs.size) {
+                    val (key, title) = pairs[i + offset]
+                    val str = json.opt(key)?.toString()?.trim().orEmpty()
+                    val upper = str.uppercase(Locale.US)
+                    val isBool = upper == "TRUE" || upper == "FALSE"
+                    val ok = when {
+                        key.equals("live_enabled", true) -> upper == "FALSE"
+                        isBool -> upper == "TRUE"
+                        str.isBlank() || str == "[]" -> false
+                        else -> true
+                    }
+                    val display = if (key.equals("live_enabled", true)) "LOCKED" else upper.take(14).ifBlank { "—" }
+                    val box = conditionBox(title, display, ok)
+                    box.setOnClickListener {
+                        openEditConfigDialog(profile, key, title, json) { showTab(selectedTab) }
+                    }
+                    line.addView(box, weightParams())
+                } else {
+                    line.addView(View(this), weightParams())
+                }
+            }
+            grid.addView(line)
+            i += 2
+        }
+        return grid
+    }
+
     private fun configLogicBoxGrid(assetName: String, maxBoxes: Int = 16): LinearLayout {
         val items = mutableListOf<Triple<String, String, Boolean>>()
         try {
-            // The build step deliberately writes redacted config snapshots as a JSON
-            // array of {section,key,value} rows. Parse that exact schema (not JSONObject).
             val raw = assets.open(assetName).bufferedReader(Charsets.UTF_8).use { it.readText() }
-            val entries = JSONArray(raw)
-            for (i in 0 until minOf(entries.length(), maxBoxes)) {
-                val entry = entries.optJSONObject(i) ?: continue
-                val key = entry.optString("key", "").trim()
-                if (key.isEmpty() || key == "__SECTION__") continue
-                val value = entry.optString("value", "—")
-                val valueUpper = value.uppercase(Locale.US)
-                val isTrue = valueUpper == "TRUE"
-                val isFalse = valueUpper == "FALSE"
+            val json = JSONObject(raw)
+            val keys = json.keys()
+            while (keys.hasNext() && items.size < maxBoxes) {
+                val k = keys.next()
+                val v = json.opt(k)
+                val vStr = v?.toString()?.uppercase(Locale.US) ?: "—"
+                val isTrue = vStr == "TRUE"
+                val isFalse = vStr == "FALSE"
                 val ok = when {
-                    key.equals("live_enabled", ignoreCase = true) -> !isTrue
+                    k.equals("live_enabled", ignoreCase = true) -> !isTrue
                     isTrue -> true
                     isFalse -> false
                     else -> true
                 }
-                val title = key.replace("_", " ").uppercase(Locale.US).take(22)
-                val display = if (key.equals("live_enabled", ignoreCase = true) && isFalse) "LOCKED" else valueUpper.take(14)
+                val title = k.replace("_", " ").uppercase(Locale.US).take(22)
+                val display = if (k.equals("live_enabled", ignoreCase = true) && isFalse) "LOCKED" else vStr.take(14)
                 items.add(Triple(title, display, ok))
             }
         } catch (e: Exception) {
