@@ -86,6 +86,10 @@ jobs:
           print("PASS: static engine gate verified")
           PY
 
+      - name: Verify original engine CLI matches Android PAPER bridge
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: python "$GITHUB_WORKSPACE/scripts/inspect_original_engine_cli.py"
+
       - name: Install Shri Ram launcher icon
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
