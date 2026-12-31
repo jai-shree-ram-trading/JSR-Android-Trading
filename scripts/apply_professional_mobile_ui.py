@@ -831,6 +831,26 @@ class MainActivity : Activity() {
                 if (!breezeFetching) fetchLiveBreezeSnapshot(silent = false)
             })
         }
+        val diag = snap?.optJSONObject("diagnostics")
+        if (diag != null) {
+            val diagCard = card()
+            diagCard.addView(label("BREEZE API DIAGNOSTICS", 10, cyan, true))
+            diagCard.addView(label("Session: ${diag.optString("session", "unknown")}  ·  Funds: ${diag.optString("funds", "unknown")}  ·  Holdings: ${diag.optString("holdings", "unknown")}", 11, white, false).apply {
+                setPadding(0, dp(6), 0, 0)
+            })
+            val indexDiag = diag.optJSONObject("indices")
+            val quoteDiag = diag.optJSONObject("quotes")
+            diagCard.addView(label("Indices: ${indexDiag?.toString() ?: "not reported"}", 10, muted, false).apply {
+                setPadding(0, dp(4), 0, 0)
+            })
+            if (quoteDiag != null) {
+                val okQuotes = quoteDiag.keys().asSequence().count { quoteDiag.optString(it) == "ok" }
+                diagCard.addView(label("Watchlist quotes: $okQuotes/${quoteDiag.length()} successful", 10, muted, false).apply {
+                    setPadding(0, dp(4), 0, 0)
+                })
+            }
+            content.addView(diagCard)
+        }
         content.addView(summary)
 
         content.addView(sectionTitle("INDICES PREVIEW"))
@@ -890,7 +910,7 @@ class MainActivity : Activity() {
         val quotesObj = breezeSnapshot?.optJSONObject("quotes")
         val header = card()
         header.addView(label("NSE 50 WATCHLIST", 16, white, true))
-        header.addView(label("Source: original_engine/Config/NSE50.csv · Top 12 quotes auto-fetch live via read-only Breeze SDK; remaining show '—'.", 11, muted, false).apply {
+        header.addView(label("Source: original_engine/Config/NSE50.csv · Top 12 quotes auto-fetch live via read-only Breeze REST API; remaining show '—'.", 11, muted, false).apply {
             setPadding(0, dp(5), 0, 0)
         })
         if (hasTodayBreezeSession()) {
