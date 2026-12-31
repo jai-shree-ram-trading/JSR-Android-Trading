@@ -112,7 +112,7 @@ if grep -E 'FATAL EXCEPTION|Fatal signal' evidence/jsr-emulator-logcat.txt >/dev
 fi
 
 python3 - <<'PY'
-import html, re, subprocess, time, xml.etree.ElementTree as ET
+import html, json, re, subprocess, time, xml.etree.ElementTree as ET
 from pathlib import Path
 
 BOUNDS_RE = re.compile(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]")
