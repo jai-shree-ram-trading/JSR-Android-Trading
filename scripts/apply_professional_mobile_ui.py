@@ -546,6 +546,9 @@ class MainActivity : Activity() {
         var dialog: AlertDialog? = null
 
         val webView = WebView(this).apply {
+            isFocusable = true
+            isFocusableInTouchMode = true
+            requestFocus(View.FOCUS_DOWN)
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.loadWithOverviewMode = true
@@ -599,6 +602,15 @@ class MainActivity : Activity() {
                     super.onReceivedError(view, request, error)
                 }
             }
+            setOnTouchListener { v, event ->
+                when (event.action) {
+                    android.view.MotionEvent.ACTION_DOWN,
+                    android.view.MotionEvent.ACTION_UP -> {
+                        if (!v.hasFocus()) v.requestFocus()
+                    }
+                }
+                false
+            }
             loadUrl(loginUrl)
         }
 
@@ -623,6 +635,14 @@ class MainActivity : Activity() {
             }
             .create()
         dialog.show()
+        dialog.window?.clearFlags(
+            android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            android.view.WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM
+        )
+        dialog.window?.setSoftInputMode(
+            android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
+            android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE
+        )
     }
 
     private fun buildTerminalShell() {
