@@ -788,28 +788,31 @@ def _fetch_holdings(api_key: str, api_secret: str, x_session_token: str):
 
 
 def _fetch_single_quote(api_key: str, api_secret: str, x_session_token: str, display_sym: str, breeze_code: str):
-    try:
-        q_body = {"stock_code": breeze_code, "exchange_code": "NSE", "product_type": "cash"}
-        q_resp = _breeze_rest_get(
-            "/breezeapi/api/v1/quotes",
-            q_body,
-            _breeze_signed_headers(api_key, api_secret, x_session_token, q_body),
-            timeout=5,
-        )
-        entry = _extract_quote_entry(q_resp)
-        if entry is None and breeze_code != display_sym:
-            q_body2 = {"stock_code": display_sym, "exchange_code": "NSE", "product_type": "cash"}
-            q_resp2 = _breeze_rest_get(
+    for attempt in range(2):
+        try:
+            q_body = {"stock_code": breeze_code, "exchange_code": "NSE", "product_type": "cash"}
+            q_resp = _breeze_rest_get(
                 "/breezeapi/api/v1/quotes",
-                q_body2,
-                _breeze_signed_headers(api_key, api_secret, x_session_token, q_body2),
-                timeout=5,
+                q_body,
+                _breeze_signed_headers(api_key, api_secret, x_session_token, q_body),
+                timeout=7,
             )
-            entry = _extract_quote_entry(q_resp2)
-        if entry is not None:
-            return display_sym, entry
-    except Exception:
-        pass
+            entry = _extract_quote_entry(q_resp)
+            if entry is None and breeze_code != display_sym:
+                q_body2 = {"stock_code": display_sym, "exchange_code": "NSE", "product_type": "cash"}
+                q_resp2 = _breeze_rest_get(
+                    "/breezeapi/api/v1/quotes",
+                    q_body2,
+                    _breeze_signed_headers(api_key, api_secret, x_session_token, q_body2),
+                    timeout=7,
+                )
+                entry = _extract_quote_entry(q_resp2)
+            if entry is not None:
+                return display_sym, entry
+        except Exception:
+            pass
+        if attempt == 0:
+            time.sleep(0.30)
     return display_sym, None
 
 
@@ -842,7 +845,7 @@ def fetch_breeze_snapshot(symbols_json: str = "[]", fast_quotes_only: bool = Fal
     except Exception:
         requested = []
     # Support all 50 NSE50 symbols in parallel (max_workers=8)
-    symbols = [str(s).strip().upper() for s in requested if str(s).strip()][:50]
+    symbols = [str(s).strip().upper() for s in requested if str(s).strip()][:100]
 
     try:
         x_session_token = _breeze_exchange_session(api_key, api_session)
@@ -856,7 +859,7 @@ def fetch_breeze_snapshot(symbols_json: str = "[]", fast_quotes_only: bool = Fal
         indices_out = dict(_LAST_INDICES)
         quotes_out = dict(_LAST_QUOTES)
 
-        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
             f_funds = pool.submit(_fetch_funds, api_key, api_secret, x_session_token) if do_full else None
             f_holdings = pool.submit(_fetch_holdings, api_key, api_secret, x_session_token) if do_full else None
             f_indices = [

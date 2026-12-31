@@ -1342,7 +1342,8 @@ class MainActivity : Activity() {
                         }
                         base.put("quotes", mergedQ)
                         breezeSnapshot = base
-                        if (!silent) toast("Live $indexName loaded: ${mwLiveSymbols.size} stocks")
+                        if (!silent) toast("Live $indexName loaded: ${mwLiveSymbols.size} stocks — fetching live prices…")
+                        if (hasTodayBreezeSession()) fetchLiveBreezeSnapshot(silent = true, fastOnly = true)
                     } else if (!silent) {
                         toast("Using packaged NSE50 list (Breeze live quotes active)")
                     }
@@ -1369,7 +1370,7 @@ class MainActivity : Activity() {
         hTop.addView(label("$mwUniverse WATCHLIST", 15, white, true), weightParams())
         hTop.addView(pillBadge("$liveCount/${symbols.size} LIVE", if (liveCount > 0) green else amber, if (liveCount > 0) greenSoft else amberSoft))
         header.addView(hTop)
-        header.addView(label("Source: $mwLiveSource · Auto-sorted ${mwSortMode.replace('_', ' ')}" + (if (mwTime.isNotBlank()) " · $mwTime" else ""), 10, muted, false).apply {
+        header.addView(label("Source: $mwLiveSource · ${mwSortMode.replace('_', ' ')}" + (if (mwTime.isNotBlank()) " · $mwTime" else "") + (if (symbols.size > 100) " (Top 100 polled/batch)" else ""), 10, muted, false).apply {
             setPadding(0, dp(3), 0, dp(8))
         })
 
@@ -3027,11 +3028,10 @@ class MainActivity : Activity() {
         breezeFetchError = null
         if (!silent && selectedTab in setOf("Dashboard", "Portfolio")) showTab(selectedTab)
         val topSymbolsJson = try {
-            val raw = assets.open("nse50_symbols.json").bufferedReader(Charsets.UTF_8).use { it.readText() }
-            val all = JSONArray(raw)
             val sub = JSONArray()
-            val limit = minOf(50, all.length())
-            for (i in 0 until limit) sub.put(all.getString(i))
+            val activeList = if (mwLiveSymbols.isNotEmpty()) mwLiveSymbols else loadPackagedNse50()
+            val limit = minOf(100, activeList.size)
+            for (i in 0 until limit) sub.put(activeList[i])
             sub.toString()
         } catch (_: Exception) {
             "[]"
