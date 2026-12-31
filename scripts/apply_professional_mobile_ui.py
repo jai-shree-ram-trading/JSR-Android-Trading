@@ -1223,18 +1223,18 @@ class MainActivity : Activity() {
         val currentVal = json.opt(key)
         val rawStr = currentVal?.toString()?.trim().orEmpty()
         val isBool = currentVal is Boolean || rawStr.equals("true", true) || rawStr.equals("false", true)
-        val isNum = currentVal is Number || rawStr.matches(Regex("^-?\d+(\.\d+)?$"))
+        val isNum = currentVal is Number || rawStr.matches(Regex("^-?\\d+(\\.\\d+)?$"))
 
         val wrap = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(14), dp(20), dp(6))
         }
         wrap.addView(label("Key: $key", 11, muted, false))
-        var switchView: Switch? = null
+        var switchView: android.widget.Switch? = null
         var inputView: EditText? = null
         if (isBool) {
             val curBool = rawStr.equals("true", true)
-            switchView = Switch(this).apply {
+            switchView = android.widget.Switch(this).apply {
                 text = if (curBool) "ENABLED (TRUE)" else "DISABLED (FALSE)"
                 isChecked = curBool
                 setTextColor(white)
@@ -1271,8 +1271,8 @@ class MainActivity : Activity() {
                         when {
                             v.equals("true", true) -> fresh.put(key, true)
                             v.equals("false", true) -> fresh.put(key, false)
-                            v.matches(Regex("^-?\d+$")) -> fresh.put(key, v.toLong())
-                            v.matches(Regex("^-?\d+\.\d+$")) -> fresh.put(key, v.toDouble())
+                            v.matches(Regex("^-?\\d+$")) -> fresh.put(key, v.toLong())
+                            v.matches(Regex("^-?\\d+\\.\\d+$")) -> fresh.put(key, v.toDouble())
                             else -> fresh.put(key, v)
                         }
                     }
@@ -1588,12 +1588,8 @@ class MainActivity : Activity() {
                         AlertDialog.Builder(this@MainActivity)
                             .setTitle("$dateStr  ·  $dowName")
                             .setMessage(
-                                if (isWeekend) "NSE Market Status: CLOSED (Weekend)
-Recorded P&L: —"
-                                else "NSE Market Status: Trading Day (09:15–15:30 IST)
-Recorded P&L: No ledger entries yet for $dateStr.
-
-Run PAPER / Historical Replay or connect the Windows VPS ledger to populate real daily P&L."
+                                if (isWeekend) "NSE Market Status: CLOSED (Weekend)\nRecorded P&L: —"
+                                else "NSE Market Status: Trading Day (09:15–15:30 IST)\nRecorded P&L: No ledger entries yet for $dateStr.\n\nRun PAPER / Historical Replay or connect the Windows VPS ledger to populate real daily P&L."
                             )
                             .setPositiveButton("OK", null)
                             .show()
@@ -1820,11 +1816,7 @@ Run PAPER / Historical Replay or connect the Windows VPS ledger to populate real
             if (selectedTab in setOf("Dashboard", "AI Trader")) showTab(selectedTab)
             val b = AlertDialog.Builder(this)
                 .setTitle("$title  ·  $status")
-                .setMessage(msg + if (status == "ALREADY_RUNNING") "
-
-Tap STOP & RESET below if you want to restart." else "
-
-Note: LIVE real-money trading remains locked.")
+                .setMessage(msg + if (status == "ALREADY_RUNNING") "\n\nTap STOP & RESET below if you want to restart." else "\n\nNote: LIVE real-money trading remains locked.")
                 .setPositiveButton("OK", null)
             if (status in setOf("STARTING", "RUNNING", "ALREADY_RUNNING")) {
                 b.setNegativeButton("STOP & RESET") { _, _ -> stopBridgeTask() }
