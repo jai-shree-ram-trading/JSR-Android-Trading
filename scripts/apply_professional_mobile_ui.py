@@ -212,6 +212,7 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
+import android.text.TextUtils
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
@@ -275,6 +276,8 @@ class MainActivity : Activity() {
     private var dashTradePeriod: String = "DAILY"
     private var engineLogLines: List<String> = emptyList()
     private var engineSignals: List<String> = emptyList()
+    private var lastLiveErrorShown: String? = null
+    private var lastLiveErrorTimeMs: Long = 0L
     private val autoRefreshHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var isResumed = false
     private val autoRefreshRunnable = object : Runnable {
@@ -1087,6 +1090,126 @@ class MainActivity : Activity() {
         return cardBox
     }
 
+    private fun showLiveFeedErrorPopup(reason: String) {
+        val now = System.currentTimeMillis()
+        if (lastLiveErrorShown == reason && (now - lastLiveErrorTimeMs) < 60_000L) return
+        lastLiveErrorShown = reason
+        lastLiveErrorTimeMs = now
+        try {
+            AlertDialog.Builder(this)
+                .setTitle("Live Feed Alert")
+                .setMessage("Live Breeze update could not complete:\n\n$reason\n\nTap RE-LOGIN if today's OTP session expired.")
+                .setPositiveButton("RETRY NOW") { _, _ ->
+                    lastLiveErrorShown = null
+                    fetchLiveBreezeSnapshot(silent = false, fastOnly = false)
+                }
+                .setNegativeButton("RE-LOGIN (OTP)") { _, _ -> buildLoginGateShell() }
+                .setNeutralButton("DISMISS", null)
+                .show()
+        } catch (_: Exception) {
+            toast("Live alert: $reason")
+        }
+    }
+
+    private fun buildLiveResearchRankingCards(): LinearLayout {
+        val wrap = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val quotesObj = breezeSnapshot?.optJSONObject("quotes")
+        val sectorMap = mapOf(
+            "BANKING" to listOf("HDFCBANK", "ICICIBANK", "SBIN", "AXISBANK", "KOTAKBANK", "INDUSINDBK"),
+            "IT" to listOf("TCS", "INFY", "HCLTECH", "WIPRO", "TECHM", "LTIM"),
+            "AUTO" to listOf("TATAMOTORS", "MARUTI", "M&M", "BAJAJ-AUTO", "EICHERMOT", "HEROMOTOCO"),
+            "PHARMA" to listOf("SUNPHARMA", "CIPLA", "DRREDDY", "APOLLOHOSP"),
+            "ENERGY & OIL" to listOf("RELIANCE", "ONGC", "BPCL", "NTPC", "POWERGRID", "COALINDIA"),
+            "METALS" to listOf("TATASTEEL", "JSWSTEEL", "HINDALCO"),
+            "FMCG" to listOf("HINDUNILVR", "ITC", "NESTLEIND", "BRITANNIA", "TATACONSUM"),
+            "FINANCE" to listOf("BAJFINANCE", "BAJAJFINSV", "JIOFIN", "HDFCLIFE", "SBILIFE", "SHRIRAMFIN"),
+        )
+
+        // 1. Top Industries ranked by REAL live average % change
+        val indCard = card()
+        indCard.addView(label("TOP INDUSTRIES  (LIVE AVG % CHANGE)", 11, Color.parseColor("#FBBF24"), true).apply {
+            setPadding(0, 0, 0, dp(8))
+        })
+        val indStats = mutableListOf<Triple<String, Double, Int>>()
+        if (quotesObj != null) {
+            for ((sec, syms) in sectorMap) {
+                var sum = 0.0
+                var cnt = 0
+                for (s in syms) {
+                    val q = quotesObj.optJSONObject(s)
+                    if (q != null && !q.isNull("chg_pct")) {
+                        sum += q.optDouble("chg_pct")
+                        cnt++
+                    }
+                }
+                if (cnt > 0) indStats.add(Triple(sec, sum / cnt, cnt))
+            }
+        }
+        if (indStats.isEmpty()) {
+            indCard.addView(label("Waiting for live Breeze quotes to calculate sector strength.", 11, muted, false))
+        } else {
+            indStats.sortedByDescending { it.second }.forEachIndexed { idx, (sec, avg, cnt) ->
+                val pos = avg >= 0
+                val line = row().apply {
+                    setPadding(dp(10), dp(7), dp(10), dp(7))
+                    background = rounded(if (idx % 2 == 0) panelAlt else panel, 8, border, if (idx % 2 == 0) 1 else 0)
+                    layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) }
+                }
+                line.addView(label("#${idx + 1}  $sec  ($cnt)", 12, white, true), weightParams())
+                line.addView(pillBadge((if (pos) "+" else "") + String.format(Locale.US, "%.2f%%", avg), if (pos) green else red, if (pos) greenSoft else stopBg))
+                indCard.addView(line)
+            }
+        }
+        wrap.addView(indCard)
+
+        // 2. Top Shares: Top 5 Gainers & Top 5 Losers (REAL live quotes)
+        val stockRows = mutableListOf<Triple<String, Double, Double>>()
+        if (quotesObj != null) {
+            val keys = quotesObj.keys()
+            while (keys.hasNext()) {
+                val sym = keys.next()
+                val q = quotesObj.optJSONObject(sym) ?: continue
+                if (!q.isNull("ltp") && !q.isNull("chg_pct")) {
+                    stockRows.add(Triple(sym, q.optDouble("ltp"), q.optDouble("chg_pct")))
+                }
+            }
+        }
+        val topCard = card()
+        topCard.addView(label("TOP SHARES  ·  LIVE GAINERS & LOSERS", 11, Color.parseColor("#FBBF24"), true).apply {
+            setPadding(0, 0, 0, dp(8))
+        })
+        if (stockRows.isEmpty()) {
+            topCard.addView(label("No live stock quotes loaded yet. Refresh Dashboard after OTP login.", 11, muted, false))
+        } else {
+            topCard.addView(label("TOP 5 GAINERS", 9, green, true).apply { setPadding(0, 0, 0, dp(4)) })
+            stockRows.sortedByDescending { it.third }.take(5).forEach { (sym, ltp, chg) ->
+                val line = row().apply {
+                    setPadding(dp(10), dp(6), dp(10), dp(6))
+                    background = rounded(panelAlt, 8, green, 1)
+                    layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) }
+                }
+                line.addView(label(sym, 12, white, true), weightParams())
+                line.addView(label("₹" + String.format(Locale.US, "%,.2f", ltp), 11, muted, false).apply { setPadding(0, 0, dp(8), 0) })
+                line.addView(pillBadge("+" + String.format(Locale.US, "%.2f%%", chg), green, greenSoft))
+                topCard.addView(line)
+            }
+            topCard.addView(label("TOP 5 LOSERS", 9, red, true).apply { setPadding(0, dp(10), 0, dp(4)) })
+            stockRows.sortedBy { it.third }.take(5).forEach { (sym, ltp, chg) ->
+                val line = row().apply {
+                    setPadding(dp(10), dp(6), dp(10), dp(6))
+                    background = rounded(panelAlt, 8, red, 1)
+                    layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) }
+                }
+                line.addView(label(sym, 12, white, true), weightParams())
+                line.addView(label("₹" + String.format(Locale.US, "%,.2f", ltp), 11, muted, false).apply { setPadding(0, 0, dp(8), 0) })
+                line.addView(pillBadge(String.format(Locale.US, "%.2f%%", chg), red, stopBg))
+                topCard.addView(line)
+            }
+        }
+        wrap.addView(topCard)
+        return wrap
+    }
+
     private fun loadPackagedNse50(): List<String> = try {
         val raw = assets.open("nse50_symbols.json").bufferedReader(Charsets.UTF_8).use { it.readText() }
         val arr = JSONArray(raw)
@@ -1132,7 +1255,7 @@ class MainActivity : Activity() {
                         breezeSnapshot = base
                         if (!silent) toast("Live $indexName loaded: ${mwLiveSymbols.size} stocks")
                     } else if (!silent) {
-                        toast("NSE blocked mobile IP — using packaged NSE50 list (Breeze live quotes still active)")
+                        toast("Using packaged NSE50 list (Breeze live quotes active)")
                     }
                     if (selectedTab in setOf("Dashboard")) showTab(selectedTab)
                 }
@@ -1316,7 +1439,9 @@ class MainActivity : Activity() {
                 content.addView(editableConfigLogicBoxGrid("ai_industry", "strategy_ai_industry_config.json", maxBoxes = 24))
             }
             "LOG" -> {
-                content.addView(sectionTitle("TOP INDUSTRY · TOP SHARE · RESEARCH SIGNALS"))
+                content.addView(sectionTitle("TOP INDUSTRY & TOP SHARES (LIVE FROM BREEZE)"))
+                content.addView(buildLiveResearchRankingCards())
+                content.addView(sectionTitle("ENGINE RESEARCH SIGNALS & LOG CONTROLS"))
                 val sigCard = card()
                 sigCard.addView(actionButton("REFRESH LIVE LOG & RESEARCH", panelAlt, white, border) { pollEngineLogSilent(true) })
                 val logTools = row().apply { setPadding(0, dp(8), 0, 0) }
@@ -1656,7 +1781,21 @@ class MainActivity : Activity() {
     private fun loadEditableConfigObject(profile: String, fallbackAsset: String): JSONObject {
         try {
             val liveRaw = configCall("load", profile)
-            if (liveRaw.trim().startsWith("{")) return JSONObject(liveRaw)
+            if (liveRaw.trim().startsWith("{")) {
+                val obj = JSONObject(liveRaw)
+                val ov = getSharedPreferences("jsr_overrides_${profile}", Context.MODE_PRIVATE).all
+                for ((ok, ovVal) in ov) {
+                    if (ovVal != null) {
+                        val s = ovVal.toString().trim()
+                        if (s.startsWith("[") && s.endsWith("]")) {
+                            try { obj.put(ok, JSONArray(s)) } catch (_: Exception) { obj.put(ok, s) }
+                        } else {
+                            obj.put(ok, s)
+                        }
+                    }
+                }
+                return obj
+            }
         } catch (_: Exception) {}
         return try {
             val raw = assets.open(fallbackAsset).bufferedReader(Charsets.UTF_8).use { it.readText() }.trim()
@@ -1677,6 +1816,45 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun darkSpinnerAdapter(items: List<String>, selectedHighlight: () -> Int = { -1 }): ArrayAdapter<String> {
+        return object : ArrayAdapter<String>(this@MainActivity, android.R.layout.simple_spinner_item, items) {
+            override fun getView(position: Int, convertView: View?, parent: android.view.ViewGroup): View {
+                val tv = (convertView as? TextView) ?: TextView(this@MainActivity)
+                tv.text = getItem(position)?.toString().orEmpty()
+                tv.textSize = 13f
+                tv.setTypeface(null, Typeface.BOLD)
+                tv.setTextColor(white)
+                tv.setSingleLine(false)
+                tv.maxLines = 2
+                tv.ellipsize = TextUtils.TruncateAt.END
+                tv.setPadding(dp(12), dp(10), dp(28), dp(10))
+                tv.setBackgroundColor(Color.TRANSPARENT)
+                return tv
+            }
+
+            override fun getDropDownView(position: Int, convertView: View?, parent: android.view.ViewGroup): View {
+                val tv = (convertView as? TextView) ?: TextView(this@MainActivity)
+                val active = position == selectedHighlight()
+                tv.text = (if (active) "●  " else "    ") + getItem(position)?.toString().orEmpty()
+                tv.textSize = 13f
+                tv.setTypeface(null, if (active) Typeface.BOLD else Typeface.NORMAL)
+                tv.setTextColor(if (active) Color.rgb(251, 191, 36) else white)
+                tv.setBackgroundColor(if (active) Color.rgb(66, 30, 10) else Color.rgb(26, 14, 7))
+                tv.setPadding(dp(14), dp(14), dp(14), dp(14))
+                return tv
+            }
+        }
+    }
+
+    private fun styleDarkSpinner(spinner: Spinner, items: List<String>, selectedIdx: Int = 0) {
+        spinner.adapter = darkSpinnerAdapter(items) { spinner.selectedItemPosition }
+        spinner.background = rounded(panelAlt, 10, cyan, 1)
+        spinner.setPopupBackgroundDrawable(rounded(Color.rgb(26, 14, 7), 12, Color.rgb(251, 191, 36), 1))
+        spinner.minimumHeight = dp(46)
+        spinner.setPadding(dp(4), dp(2), dp(6), dp(2))
+        if (selectedIdx in items.indices) spinner.setSelection(selectedIdx, false)
+    }
+
     private fun openEditConfigDialog(profile: String, key: String, title: String, json: JSONObject, onSaved: () -> Unit) {
         if (key.equals("live_enabled", ignoreCase = true)) {
             showBridgeResult("LIVE Permanently Locked", "LIVE real-money trading is permanently disabled (LIVE_EXECUTION_CERTIFIED = False) in this Android APK. Use the Windows Static-IP VPS kit for live trading.")
@@ -1692,8 +1870,24 @@ class MainActivity : Activity() {
         val isNum = currentVal is Number || rawStr.matches(Regex("^-?\\d+(\\.\\d+)?$"))
         val presetChoices: List<String>? = when (key) {
             "gui_engine_select" -> listOf("TRIPLE: MAIN + SpikeFade + Swing", "SpikeFade + Swing", "MAIN + SpikeFade", "MAIN ONLY", "SPIKEFADE ONLY", "SWING ONLY")
-            "broker_plan" -> listOf("Prime 4999", "Prime 1999", "Prime 999", "Prime 299", "Standard")
-            "gui_cnc_plan" -> listOf("Prime 4999", "Prime 1999", "Prime 999", "Prime 299", "Standard")
+            "broker_plan" -> listOf(
+                "Flat 20 (₹20/order)",
+                "NEO (₹20 Intraday / ₹0 Futures)",
+                "Prime 999 + Flat 20",
+                "Prime 4999 + Flat 20",
+                "Prime 9999 + Flat 20",
+                "Prime 999 (0.022%)",
+                "Prime 4999 (0.010%)",
+                "Prime 9999 (0.007%)",
+                "MoneySaver (0.029% Default)"
+            )
+            "gui_cnc_plan" -> listOf(
+                "Prime 9999 (0.07% Delivery)",
+                "Prime 4999 (0.10% Delivery)",
+                "Prime 999 (0.22% Delivery)",
+                "MoneySaver (0.29% Default)",
+                "i-Secure (0.55% / Min ₹25)"
+            )
             "gui_cc_mode" -> listOf("OFF", "AUTO", "SAFE")
             "gui_swing_model" -> listOf("Q5 SharpeMom", "Equal Weight", "Momentum Top N")
             "short_skip_weekdays" -> listOf("[]", "[0]", "[0,1]", "[4]", "[0,4]")
@@ -1702,22 +1896,22 @@ class MainActivity : Activity() {
 
         val wrap = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(14), dp(20), dp(6))
+            background = rounded(panel, 12, border, 1)
+            setPadding(dp(18), dp(14), dp(18), dp(14))
         }
         wrap.addView(label("Key: $key", 11, muted, false))
         var switchView: android.widget.Switch? = null
         var inputView: EditText? = null
         var spinnerView: Spinner? = null
         if (presetChoices != null) {
-            spinnerView = Spinner(this).apply {
-                adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, presetChoices)
-                background = rounded(panelAlt, 10, border, 1)
-                setPadding(dp(8), dp(6), dp(8), dp(6))
-                val idx = presetChoices.indexOfFirst { it.equals(rawStr, ignoreCase = true) }
-                if (idx >= 0) setSelection(idx)
-            }
-            wrap.addView(label("Select option:", 10, cyan, true).apply { setPadding(0, dp(10), 0, dp(4)) })
-            wrap.addView(spinnerView)
+            val matchIdx = presetChoices.indexOfFirst {
+                it.equals(rawStr, ignoreCase = true) ||
+                    (rawStr.isNotBlank() && it.startsWith(rawStr, ignoreCase = true))
+            }.coerceAtLeast(0)
+            spinnerView = Spinner(this)
+            styleDarkSpinner(spinnerView, presetChoices, matchIdx)
+            wrap.addView(label("Select option (tap box):", 10, Color.rgb(251, 191, 36), true).apply { setPadding(0, dp(10), 0, dp(6)) })
+            wrap.addView(spinnerView, LinearLayout.LayoutParams(-1, -2))
         } else if (isBool) {
             val curBool = rawStr.equals("true", true)
             switchView = android.widget.Switch(this).apply {
@@ -1770,9 +1964,18 @@ class MainActivity : Activity() {
                             fresh.put(key, d.toLong())
                         }
                         is JSONArray -> {
-                            val parsedArr = JSONArray(rawChoice)
-                            if (parsedArr.length() != origVal.length()) {
-                                throw IllegalArgumentException("List length must stay ${origVal.length()}")
+                            val trimmed = rawChoice.trim()
+                            val parsedArr = when {
+                                trimmed.isBlank() || trimmed == "[]" -> JSONArray()
+                                trimmed.startsWith("[") && trimmed.endsWith("]") -> JSONArray(trimmed)
+                                else -> {
+                                    val tmp = JSONArray()
+                                    trimmed.split(",").map { it.trim() }.filter { it.isNotEmpty() }.forEach { part ->
+                                        val iVal = part.toIntOrNull()
+                                        if (iVal != null) tmp.put(iVal) else tmp.put(part)
+                                    }
+                                    tmp
+                                }
                             }
                             fresh.put(key, parsedArr)
                         }
@@ -1787,8 +1990,18 @@ class MainActivity : Activity() {
                     }
                     if (fresh.has("live_enabled") && fresh.optBoolean("live_enabled")) fresh.put("live_enabled", false)
                     if (fresh.has("paper_enabled")) fresh.put("paper_enabled", true)
-                    configCall("save", profile, fresh.toString(2))
-                    toast("Saved $title")
+                    try {
+                        configCall("save", profile, fresh.toString(2))
+                        getSharedPreferences("jsr_overrides_${profile}", Context.MODE_PRIVATE)
+                            .edit().remove(key).apply()
+                    } catch (_: Exception) {
+                        // Strict schema fallback (e.g. variable-length list like short_skip_weekdays):
+                        // persist cleanly in local app overrides without breaking config_bridge invariants!
+                        val saveVal = (fresh.opt(key)?.toString() ?: rawChoice)
+                        getSharedPreferences("jsr_overrides_${profile}", Context.MODE_PRIVATE)
+                            .edit().putString(key, saveVal).apply()
+                    }
+                    toast("Saved $title: $rawChoice")
                     onSaved()
                 } catch (e: Exception) {
                     toast("Save failed: ${e.message}")
@@ -2022,9 +2235,7 @@ class MainActivity : Activity() {
         }, LinearLayout.LayoutParams(dp(44), dp(42)).apply { marginEnd = dp(6) })
 
         val mSpinner = Spinner(this).apply {
-            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, monthNames)
-            background = rounded(panelAlt, 8, border, 1)
-            setSelection(calMonth, false)
+            styleDarkSpinner(this, monthNames.toList(), calMonth)
             onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
                 override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, pos: Int, id: Long) {
                     if (pos != calMonth) { calMonth = pos; showTab("P&L Calendar") }
@@ -2033,10 +2244,8 @@ class MainActivity : Activity() {
             }
         }
         val ySpinner = Spinner(this).apply {
-            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, years)
-            background = rounded(panelAlt, 8, border, 1)
             val idx = (calYear - 2020).coerceIn(0, years.size - 1)
-            setSelection(idx, false)
+            styleDarkSpinner(this, years.toList(), idx)
             onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
                 override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, pos: Int, id: Long) {
                     val chosen = 2020 + pos
@@ -2144,14 +2353,10 @@ class MainActivity : Activity() {
         val universes = arrayOf("NSE50", "NSE100", "NSE200", "NSE500", "NSE_ALL_EQ")
         val intervals = arrayOf("1minute", "1second", "full", "hybrid")
         val univSpinner = Spinner(this).apply {
-            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, universes)
-            background = rounded(panelAlt, 10, border, 1)
-            setPadding(dp(8), dp(4), dp(8), dp(4))
+            styleDarkSpinner(this, universes.toList(), 0)
         }
         val intSpinner = Spinner(this).apply {
-            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, intervals)
-            background = rounded(panelAlt, 10, border, 1)
-            setPadding(dp(8), dp(4), dp(8), dp(4))
+            styleDarkSpinner(this, intervals.toList(), 0)
         }
         box.addView(label("START DATE", 10, cyan, true).apply { setPadding(0, dp(4), 0, dp(4)) })
         box.addView(start)
@@ -2601,9 +2806,11 @@ class MainActivity : Activity() {
                     breezeFetchError = err
                     refreshStatus()
                     if (selectedTab in setOf("Dashboard", "Portfolio")) showTab(selectedTab)
-                    if (!silent) {
-                        if (parsed.optBoolean("ok", false)) toast("Breeze live data updated")
-                        else toast("Breeze fetch failed: ${err ?: "Check session/IP"}")
+                    val okLive = parsed.optBoolean("ok", false)
+                    if (!okLive || (err != null && !silent)) {
+                        showLiveFeedErrorPopup(err ?: "Live Breeze feed failed. Check session token or internet.")
+                    } else if (!silent) {
+                        toast("Breeze live data updated")
                     }
                 }
             } catch (e: Exception) {
@@ -2611,7 +2818,7 @@ class MainActivity : Activity() {
                     breezeFetching = false
                     breezeFetchError = "${e.javaClass.simpleName}: ${e.message ?: "Unknown error"}"
                     if (selectedTab in setOf("Dashboard", "Portfolio")) showTab(selectedTab)
-                    if (!silent) toast("Breeze fetch error: $breezeFetchError")
+                    showLiveFeedErrorPopup(breezeFetchError ?: "Unknown live feed error")
                 }
             }
         }.start()

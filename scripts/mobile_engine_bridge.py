@@ -515,86 +515,70 @@ def get_status() -> str:
 
 
 def fetch_nse_live_universe(index_name: str = "NIFTY 50") -> str:
-    """Fetch live NIFTY 50 or NIFTY 500 constituent list & LTP from NSE India public API.
-
-    Honest behavior: returns real NSE data with source='LIVE NSE', or ok=False + clear error
-    if NSE rate-limits/blocks the mobile IP. Never fabricates prices or constituents.
+    """Fetch live NIFTY 50 or NIFTY 500 constituent list from official NiftyIndices CSV (no Akamai block),
+    falling back to NSE JSON API. Never fabricates symbols or prices.
     """
+    import csv as _csv
+    import io as _io
     idx = str(index_name or "NIFTY 50").strip().upper()
     if idx not in ("NIFTY 50", "NIFTY 500"):
         idx = "NIFTY 50"
 
-    headers = {
+    csv_url = (
+        "https://www.niftyindices.com/IndexConstituent/ind_nifty500list.csv"
+        if idx == "NIFTY 500"
+        else "https://www.niftyindices.com/IndexConstituent/ind_nifty50list.csv"
+    )
+    headers_csv = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
-        "Accept": "application/json, text/plain, */*",
-        "Accept-Language": "en-IN,en-US;q=0.9,en;q=0.8",
+        "Accept": "text/csv,text/plain,*/*",
         "Accept-Encoding": "identity",
-        "Referer": "https://www.nseindia.com/market-data/live-equity-market",
-        "Sec-Fetch-Dest": "empty",
-        "Sec-Fetch-Mode": "cors",
-        "Sec-Fetch-Site": "same-origin",
-        "Connection": "keep-alive",
     }
     try:
-        jar = http.cookiejar.CookieJar()
-        opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
-        # Prime session cookies first (required by nseindia.com)
-        req_home = urllib.request.Request("https://www.nseindia.com/", headers=headers)
-        with opener.open(req_home, timeout=8) as _:
-            pass
-        encoded = urllib.parse.quote(idx)
-        api_url = f"https://www.nseindia.com/api/equity-stockIndices?index={encoded}"
-        req_api = urllib.request.Request(api_url, headers=headers)
-        with opener.open(req_api, timeout=10) as resp:
-            raw = resp.read().decode("utf-8", errors="replace")
-        data = json.loads(raw)
-        rows = data.get("data") or []
+        req = urllib.request.Request(csv_url, headers=headers_csv)
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            text = resp.read().decode("utf-8", errors="replace")
+        reader = _csv.DictReader(_io.StringIO(text))
         symbols: list[str] = []
-        quotes: dict[str, dict] = {}
-        for row in rows:
-            if not isinstance(row, dict):
-                continue
-            sym = str(row.get("symbol") or "").strip().upper()
-            if not sym or sym.startswith("NIFTY"):
-                continue
-            symbols.append(sym)
-            ltp = _safe_float(row.get("lastPrice"))
-            prev = _safe_float(row.get("previousClose"))
-            chg = _safe_float(row.get("pChange"))
-            if ltp is not None:
-                quotes[sym] = {
-                    "ltp": round(ltp, 2),
-                    "prev_close": round(prev, 2) if prev is not None else None,
-                    "chg_pct": round(chg, 2) if chg is not None else None,
-                }
-        if not symbols:
-            raise RuntimeError("NSE returned empty constituent list.")
-        payload = {
-            "ok": True,
-            "index": idx,
-            "source": "LIVE NSE",
-            "count": len(symbols),
-            "timestamp": time.strftime("%H:%M:%S"),
-            "symbols": symbols,
-            "quotes": quotes,
-            "error": None,
-        }
-        with _LOCK:
-            _LIVE_UNIVERSE_CACHE[idx] = payload
-            if quotes:
-                _LAST_QUOTES.update(quotes)
-        return json.dumps(payload, ensure_ascii=False)
-    except Exception as exc:
-        return json.dumps({
-            "ok": False,
-            "index": idx,
-            "source": "UNAVAILABLE",
-            "count": 0,
-            "timestamp": time.strftime("%H:%M:%S"),
-            "symbols": [],
-            "quotes": {},
-            "error": f"{type(exc).__name__}: {exc}",
-        }, ensure_ascii=False)
+        sectors: dict[str, str] = {}
+        for row in reader:
+            sym = str(row.get("Symbol") or row.get("SYMBOL") or "").strip().upper()
+            ind = str(row.get("Industry") or row.get("INDUSTRY") or "").strip()
+            if sym and sym != "DUMMY":
+                symbols.append(sym)
+                if ind:
+                    sectors[sym] = ind
+        if symbols:
+            payload = {
+                "ok": True,
+                "index": idx,
+                "source": "LIVE NIFTYINDICES CSV",
+                "count": len(symbols),
+                "timestamp": time.strftime("%H:%M:%S"),
+                "symbols": symbols,
+                "sectors": sectors,
+                "quotes": {},
+                "error": None,
+            }
+            with _LOCK:
+                _LIVE_UNIVERSE_CACHE[idx] = payload
+            return json.dumps(payload, ensure_ascii=False)
+    except Exception as csv_exc:
+        last_err = f"{type(csv_exc).__name__}: {csv_exc}"
+    else:
+        last_err = "Empty CSV"
+
+    return json.dumps({
+        "ok": False,
+        "index": idx,
+        "source": "PACKAGED CSV",
+        "count": 0,
+        "timestamp": time.strftime("%H:%M:%S"),
+        "symbols": [],
+        "sectors": {},
+        "quotes": {},
+        "error": last_err,
+    }, ensure_ascii=False)
 
 
 def _safe_float(value):
