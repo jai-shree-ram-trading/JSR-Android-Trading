@@ -384,19 +384,6 @@ class MainActivity : Activity() {
 
         // Form Card
         val form = card()
-        val headRow = row()
-        headRow.addView(label("ENTER / UPDATE CREDENTIALS", 11, white, true), weightParams())
-        val toggleBtn = label(if (showSecretsOnGate) "HIDE" else "SHOW", 10, cyan, true).apply {
-            setPadding(dp(12), dp(6), dp(12), dp(6))
-            background = rounded(cyanSoft, 12, cyan, 1)
-            setOnClickListener {
-                showSecretsOnGate = !showSecretsOnGate
-                buildLoginGateShell()
-            }
-        }
-        headRow.addView(toggleBtn)
-        form.addView(headRow)
-
         val fieldType = if (showSecretsOnGate) {
             InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         } else {
@@ -411,6 +398,30 @@ class MainActivity : Activity() {
             fieldType,
             "breeze_session_token_input",
         )
+
+        val headRow = row()
+        headRow.addView(label("ENTER / UPDATE CREDENTIALS", 11, white, true), weightParams())
+        val toggleBtn = label(if (showSecretsOnGate) "HIDE" else "SHOW", 10, cyan, true)
+        toggleBtn.apply {
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            background = rounded(cyanSoft, 12, cyan, 1)
+            setOnClickListener {
+                showSecretsOnGate = !showSecretsOnGate
+                val newType = if (showSecretsOnGate) {
+                    InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                } else {
+                    InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                }
+                listOf(keyInput, secretInput, sessionInput).forEach { et ->
+                    val pos = et.selectionStart.coerceAtLeast(0)
+                    et.inputType = newType
+                    et.setSelection(pos.coerceAtMost(et.text.length))
+                }
+                text = if (showSecretsOnGate) "HIDE" else "SHOW"
+            }
+        }
+        headRow.addView(toggleBtn)
+        form.addView(headRow)
         loginSessionInput = sessionInput
 
         form.addView(label("BREEZE API KEY", 10, cyan, true).apply { setPadding(0, dp(14), 0, dp(4)) })
@@ -578,6 +589,15 @@ class MainActivity : Activity() {
                     tryCapture(url)
                     super.onPageFinished(view, url)
                 }
+
+                override fun onReceivedError(
+                    view: WebView?,
+                    request: WebResourceRequest?,
+                    error: android.webkit.WebResourceError?,
+                ) {
+                    if (tryCapture(request?.url?.toString())) return
+                    super.onReceivedError(view, request, error)
+                }
             }
             loadUrl(loginUrl)
         }
@@ -597,8 +617,10 @@ class MainActivity : Activity() {
         dialog = AlertDialog.Builder(this)
             .setTitle("ICICI Breeze OTP Login")
             .setView(container)
-            .setNegativeButton("Close") { _, _ -> webView.destroy() }
-            .setOnDismissListener { webView.destroy() }
+            .setNegativeButton("Close", null)
+            .setOnDismissListener {
+                try { webView.stopLoading(); webView.destroy() } catch (_: Exception) {}
+            }
             .create()
         dialog.show()
     }
@@ -1133,7 +1155,8 @@ class MainActivity : Activity() {
         val runtimeDir = File(filesDir, "jsr_runtime").apply { mkdirs() }.absolutePath
         val apiKey = safeVaultGet("breeze_api_key")
         val apiSecret = safeVaultGet("breeze_api_secret")
-        val sessionToken = safeVaultGet("breeze_session_token")
+        val savedDate = safeVaultGet("breeze_session_date")
+        val sessionToken = if (savedDate == todayIst()) safeVaultGet("breeze_session_token") else null
         val result = bridgeModule().callAttr("configure_runtime", runtimeDir, apiKey, apiSecret, sessionToken).toString()
         if (showDialog) showBridgeResult("Runtime storage & Keystore synced", result)
         return result
