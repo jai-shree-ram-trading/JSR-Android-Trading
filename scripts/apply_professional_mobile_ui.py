@@ -256,23 +256,23 @@ class MainActivity : Activity() {
     private var loginSessionInput: EditText? = null
     private var showSecretsOnGate = false
 
-    // Broker-grade dark palette
-    private val bg = Color.rgb(8, 13, 23)
-    private val topBg = Color.rgb(11, 18, 31)
-    private val panel = Color.rgb(17, 25, 40)
-    private val panelAlt = Color.rgb(24, 35, 53)
-    private val border = Color.rgb(38, 54, 78)
-    private val muted = Color.rgb(144, 160, 182)
-    private val white = Color.rgb(241, 245, 251)
-    private val cyan = Color.rgb(45, 212, 191)
-    private val cyanSoft = Color.rgb(16, 48, 56)
-    private val green = Color.rgb(52, 211, 153)
-    private val greenSoft = Color.rgb(15, 46, 38)
-    private val amber = Color.rgb(251, 191, 36)
-    private val amberSoft = Color.rgb(54, 41, 18)
-    private val red = Color.rgb(248, 113, 113)
-    private val stopBg = Color.rgb(88, 31, 41)
-    private val stopBorder = Color.rgb(138, 52, 66)
+    // Royal Jai Shree Ram Saffron · Gold · Obsidian broker-grade palette
+    private val bg = Color.rgb(18, 10, 5)
+    private val topBg = Color.rgb(26, 14, 7)
+    private val panel = Color.rgb(36, 20, 11)
+    private val panelAlt = Color.rgb(49, 27, 15)
+    private val border = Color.rgb(98, 56, 30)
+    private val muted = Color.rgb(196, 170, 148)
+    private val white = Color.rgb(255, 246, 236)
+    private val cyan = Color.rgb(255, 122, 24)     // Sacred Bhagwa / Saffron accent
+    private val cyanSoft = Color.rgb(74, 33, 9)     // Deep Saffron velvet tint
+    private val green = Color.rgb(34, 197, 94)      // Crisp Emerald profit/active
+    private val greenSoft = Color.rgb(17, 50, 30)   // Deep Emerald pill fill
+    private val amber = Color.rgb(251, 191, 36)     // Royal Temple Gold
+    private val amberSoft = Color.rgb(70, 46, 9)    // Burnished Gold pill fill
+    private val red = Color.rgb(248, 113, 113)      // Clear Alert Coral
+    private val stopBg = Color.rgb(82, 25, 30)      // Deep Sindoor-Crimson
+    private val stopBorder = Color.rgb(158, 47, 54) // Crimson rim
 
     private val allTabs = listOf(
         "Dashboard",
