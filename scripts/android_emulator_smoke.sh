@@ -61,10 +61,17 @@ adb shell am start -W -n "$PKG/.MainActivity"
 sleep 3
 adb shell uiautomator dump /sdcard/jsr-gate.xml >/dev/null 2>&1 || true
 adb pull /sdcard/jsr-gate.xml evidence/jsr-login-gate.xml >/dev/null 2>&1 || true
-if grep -q "Daily Breeze Login" evidence/jsr-login-gate.xml 2>/dev/null; then
-  echo "PASS: Strict full-screen Daily Breeze Login Gate displayed on cold launch."
+if ! grep -q "Daily Breeze Login" evidence/jsr-login-gate.xml 2>/dev/null; then
+  echo "FAIL: Strict Daily Breeze Login Gate marker missing on cold launch."
+  cat evidence/jsr-login-gate.xml 2>/dev/null || true
+  exit 1
 fi
 adb exec-out screencap -p > evidence/jsr-login-gate.png 2>/dev/null || true
+if [[ ! -s evidence/jsr-login-gate.png ]]; then
+  echo "FAIL: Login-gate screenshot evidence was not captured."
+  exit 1
+fi
+echo "PASS: Strict Daily Breeze Login Gate displayed and screenshot captured."
 
 echo "=== LAUNCH 10-SCREEN TERMINAL CHECK (DEBUG CI EXTRA) ==="
 adb shell am start -W -S -n "$PKG/.MainActivity" --ez ci_skip_login_gate true || adb shell am start -W -n "$PKG/.MainActivity" --ez ci_skip_login_gate true
