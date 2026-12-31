@@ -138,14 +138,11 @@ SIZE_RE = re.compile(r"(\d+)x(\d+)")
 
 screens = [
     ("Dashboard", "ACCOUNT SUMMARY"),
-    ("Market Watch", "NSE 50 WATCHLIST"),
-    ("AI Trader", "AI INDUSTRY TRADER"),
+    ("AI & Strategies", "AI & STRATEGIES"),
     ("Portfolio", "PORTFOLIO & POSITIONS"),
     ("Orders", "PAPER ORDER LIFECYCLE"),
-    ("Strategies", "EDIT ORIGINAL STRATEGY SETTINGS"),
     ("P&L Calendar", "P&L CALENDAR"),
-    ("Replay", "HISTORICAL REPLAY"),
-    ("Backtest", "HISTORICAL BACKTEST"),
+    ("Replay & Backtest", "REPLAY & BACKTEST"),
     ("Settings", "SETTINGS & CONTROLS"),
 ]
 
@@ -226,7 +223,7 @@ for index, (tab, marker) in enumerate(screens, 1):
     )
     print(f"PASS: {tab} screen opened; marker verified: {marker}")
 
-print("PASS: all ten JSR screens navigated and individually captured.")
+print("PASS: all seven JSR screens navigated and individually captured.")
 PY
 
 echo "PASS: APK installed, JSR MainActivity resumed, all ten screens navigated and captured."
