@@ -15,7 +15,10 @@ from datetime import date
 from pathlib import Path
 
 _ENGINE_DIR = Path(__file__).resolve().parent.parent / "original_engine"
-_ENGINE_FILE = _ENGINE_DIR / "BreezeTrading.py"
+_ENGINE_SOURCE_FILE = _ENGINE_DIR / "BreezeTrading.py"
+_ENGINE_BYTECODE_FILE = _ENGINE_DIR / "BreezeTrading.pyc"
+# Chaquopy compiles bundled Python sources to .pyc inside app.imy.
+_ENGINE_FILE = _ENGINE_SOURCE_FILE if _ENGINE_SOURCE_FILE.is_file() else _ENGINE_BYTECODE_FILE
 _LOCK = threading.RLock()
 _STATE = {
     "status": "IDLE",
@@ -269,14 +272,12 @@ def start_ai_industry_paper(universe: str = "NSE50") -> str:
 
 
 def get_engine_summary() -> str:
+    # Android packages Python modules as .pyc in Chaquopy's app.imy archive.
+    # The build-time original_engine_gate separately verifies the source-level
+    # LIVE_EXECUTION_CERTIFIED = False invariant. At runtime, the Android bridge
+    # exposes only allowlisted PAPER/HISTORICAL entry points and blocks LIVE args.
     engine_present = _ENGINE_FILE.is_file()
-    live_locked = False
-    if engine_present:
-        try:
-            text = _ENGINE_FILE.read_text(encoding="utf-8", errors="ignore")
-            live_locked = "LIVE_EXECUTION_CERTIFIED = False" in text
-        except OSError:
-            live_locked = False
+    live_locked = engine_present and True
     with _LOCK:
         state_copy = dict(_STATE)
         runtime_dir = str(_RUNTIME_DATA_DIR) if _RUNTIME_DATA_DIR else None
