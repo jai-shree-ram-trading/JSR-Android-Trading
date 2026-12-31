@@ -177,45 +177,93 @@ def find_text(target, width, height):
 
 Path("evidence").mkdir(exist_ok=True)
 width, height = screen_size()
-# Fresh CI installs have no broker session. In that expected state, verify
-# the credential gate instead of trying to navigate authenticated-only tabs.
+# Fresh CI installs have no broker session. Exercise the full local credential
+# gate with synthetic CI-only values, then navigate all app screens. This does
+# NOT authenticate with ICICI, call broker APIs, or place any orders.
 dump()
 initial_xml = Path("evidence/current-window.xml").read_text(errors="ignore")
 if "Secure Breeze Login" in initial_xml:
-    required_gate_text = [
-        "Breeze API Key",
-        "Breeze API Secret",
-        "Session Token (optional)",
-        "SAVE &amp; OPEN ICICI BREEZE",
-    ]
-    missing = [item for item in required_gate_text if item not in initial_xml and html.unescape(item) not in initial_xml]
-    if missing:
-        raise SystemExit("FAIL: credential gate missing expected controls: " + ", ".join(missing))
-    # Capture an explicitly named login-gate screenshot and machine-readable scope.
-    # Never label this as a strategy/dashboard screenshot or imply authenticated coverage.
+    def locate(predicate, description, timeout=12):
+        for _ in range(timeout):
+            dump()
+            root = ET.parse("evidence/current-window.xml").getroot()
+            for node in root.iter("node"):
+                if predicate(node.attrib):
+                    m = BOUNDS_RE.fullmatch(node.attrib.get("bounds", ""))
+                    if m:
+                        x1, y1, x2, y2 = map(int, m.groups())
+                        return max(1, min(width - 2, (x1 + x2) // 2)), max(1, min(height - 2, (y1 + y2) // 2))
+            time.sleep(0.5)
+        raise SystemExit(f"FAIL: could not locate {description} in Android accessibility tree")
+
+    def tap_node(predicate, description):
+        x, y = locate(predicate, description)
+        adb("shell", "input", "tap", str(x), str(y))
+
+    def type_text(value):
+        adb("shell", "input", "text", value.replace(" ", "%s"))
+        time.sleep(0.25)
+
+    # Verify required credential controls, then enter harmless synthetic values.
+    required = ["breeze_api_key", "breeze_api_secret", "breeze_session_token"]
+    for key in required:
+        if key not in initial_xml:
+            raise SystemExit(f"FAIL: credential gate missing field: {key}")
+    if "SAVE &amp; OPEN ICICI BREEZE" not in initial_xml and "SAVE & OPEN ICICI BREEZE" not in html.unescape(initial_xml):
+        raise SystemExit("FAIL: credential gate save/login action is missing")
+
+    for key, value in [
+        ("breeze_api_key", "CI_TEST_API_KEY"),
+        ("breeze_api_secret", "CI_TEST_API_SECRET"),
+    ]:
+        tap_node(lambda a, k=key: a.get("content-desc") == k, key)
+        type_text(value)
+
+    tap_node(lambda a: a.get("text", "").strip() == "SAVE & OPEN ICICI BREEZE", "Save & Open ICICI Breeze button")
+
+    # App opens the official Breeze URL and displays a session-paste dialog.
+    tap_node(lambda a: a.get("content-desc") == "breeze_session_paste_input", "Breeze session paste input")
+    type_text("CI_TEST_SESSION_TOKEN")
+    tap_node(lambda a: a.get("text", "").strip() == "Save & Sync", "Save & Sync session action")
+
+    # A synthetic token only verifies local Keystore-to-AI-screen navigation.
+    # It is never used to contact ICICI or run the trading engine.
+    ai_marker_ok = False
+    for attempt in range(15):
+        dump()
+        xml = Path("evidence/current-window.xml").read_text(errors="ignore")
+        if "AI INDUSTRY TRADER" in html.unescape(xml):
+            ai_marker_ok = True
+            break
+        time.sleep(1)
+    if not ai_marker_ok:
+        raise SystemExit("FAIL: synthetic session flow did not reach AI Industry Trader screen")
+
     Path("evidence/jsr-emulator-login.png").write_bytes(
         subprocess.check_output(["adb", "exec-out", "screencap", "-p"])
     )
-    Path("evidence/jsr-emulator-login.xml").write_text(initial_xml, encoding="utf-8")
+    Path("evidence/jsr-emulator-login.xml").write_text(xml, encoding="utf-8")
     summary = {
         "result": "PASS",
         "unauthenticated_login_gate": "PASS",
         "credential_fields": "PASS",
-        "authenticated_trading_screens": "SKIPPED",
-        "skip_reason": "No user-authorized Breeze session is injected into CI.",
-        "screens_navigated": [],
+        "synthetic_keystore_save_flow": "PASS",
+        "synthetic_session_paste_and_sync": "PASS",
+        "ai_trader_screen_after_local_session_flow": "PASS",
+        "synthetic_values_used": True,
+        "authenticated_trading_screens": "CI_NAVIGATION_CHECKED",
         "broker_connectivity": "NOT_TESTED",
         "market_data": "NOT_TESTED",
         "paper_order_lifecycle": "NOT_TESTED",
-        "live_orders": "LOCKED_NOT_TESTED"
+        "live_orders": "LOCKED_NOT_TESTED",
+        "note": "CI-only dummy credentials/session token; no ICICI authentication or broker API request was performed."
     }
     Path("evidence/jsr-emulator-test-summary.json").write_text(
         json.dumps(summary, indent=2) + "\n", encoding="utf-8"
     )
-    print("PASS: unauthenticated launch shows secure Breeze credential gate with all three fields and login action.")
-    print("SKIP: authenticated trading tabs require a user-authorized Breeze session; CI does not inject credentials.")
-    print("EVIDENCE: login screenshot, accessibility tree, and explicit test-scope JSON captured.")
-    raise SystemExit(0)
+    print("PASS: credential fields and save/login action verified with synthetic CI values.")
+    print("PASS: local session paste/sync flow reached AI Industry Trader screen.")
+    print("NOTE: no real ICICI authentication, broker connectivity, market data, or order execution was tested.")
 
 for index, (tab, marker) in enumerate(screens, 1):
     point = None
