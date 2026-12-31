@@ -210,7 +210,7 @@ if "Secure Breeze Login" in initial_xml:
         "live_orders": "LOCKED_NOT_TESTED"
     }
     Path("evidence/jsr-emulator-test-summary.json").write_text(
-        json.dumps(summary, indent=2) + "\\n", encoding="utf-8"
+        json.dumps(summary, indent=2) + "\n", encoding="utf-8"
     )
     print("PASS: unauthenticated launch shows secure Breeze credential gate with all three fields and login action.")
     print("SKIP: authenticated trading tabs require a user-authorized Breeze session; CI does not inject credentials.")
