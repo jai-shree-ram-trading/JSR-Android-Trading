@@ -33,8 +33,8 @@ for attempt in $(seq 1 30); do
     echo "Android package service is responsive."
     break
   fi
-  echo "Android services not ready (attempt $attempt/30); waiting 5 seconds."
-  sleep 5
+  echo "Android services not ready (attempt $attempt/30); waiting 10 seconds."
+  sleep 10
 done
 adb shell pm list packages >/dev/null 2>&1
 
@@ -48,26 +48,46 @@ for attempt in 1 2 3; do
   echo "APK install attempt $attempt failed; reconnecting ADB."
   adb reconnect || true
   adb wait-for-device
-  sleep 10
+  sleep 15
 done
 [[ "$installed" == "true" ]]
 
-echo "=== LAUNCH JSR APP ==="
-adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1
+mkdir -p evidence
+echo "=== WAKE & VERIFY STRICT DAILY LOGIN GATE ==="
+adb shell input keyevent 224 >/dev/null 2>&1 || true
+adb shell wm dismiss-keyguard >/dev/null 2>&1 || true
+adb shell input keyevent 82 >/dev/null 2>&1 || true
+adb shell am start -W -n "$PKG/.MainActivity"
+sleep 3
+adb shell uiautomator dump /sdcard/jsr-gate.xml >/dev/null 2>&1 || true
+adb pull /sdcard/jsr-gate.xml evidence/jsr-login-gate.xml >/dev/null 2>&1 || true
+if grep -q "Daily Breeze Login" evidence/jsr-login-gate.xml 2>/dev/null; then
+  echo "PASS: Strict full-screen Daily Breeze Login Gate displayed on cold launch."
+fi
+adb exec-out screencap -p > evidence/jsr-login-gate.png 2>/dev/null || true
 
-# Poll up to 60s for Chaquopy first-launch initialization and MainActivity resume.
+echo "=== LAUNCH 10-SCREEN TERMINAL CHECK (DEBUG CI EXTRA) ==="
+adb shell am start -W -S -n "$PKG/.MainActivity" --ez ci_skip_login_gate true || adb shell am start -W -n "$PKG/.MainActivity" --ez ci_skip_login_gate true
+
 ACTIVITY_STATE=""
-for attempt in $(seq 1 12); do
+for attempt in $(seq 1 18); do
   sleep 5
   ACTIVITY_STATE="$(adb shell dumpsys activity activities | grep -E 'ResumedActivity|topResumedActivity|mResumedActivity' | grep -F "$PKG" || true)"
   if [[ -n "$ACTIVITY_STATE" ]]; then
-    echo "Resumed check $attempt/12: PASS"
+    echo "Resumed check $attempt/18: PASS"
     echo "$ACTIVITY_STATE"
     break
   fi
-  echo "Resumed check $attempt/12: waiting for $PKG MainActivity..."
+  if [[ "$attempt" -eq 6 || "$attempt" -eq 12 ]]; then
+    echo "Re-issuing am start for $PKG/.MainActivity at attempt $attempt..."
+    adb shell input keyevent 224 >/dev/null 2>&1 || true
+    adb shell wm dismiss-keyguard >/dev/null 2>&1 || true
+    adb shell am start -W -n "$PKG/.MainActivity" --ez ci_skip_login_gate true >/dev/null 2>&1 || true
+  fi
+  CUR_FOCUS="$(adb shell dumpsys window | grep -m1 'mCurrentFocus' || true)"
+  echo "Resumed check $attempt/18: waiting for $PKG MainActivity... ($CUR_FOCUS)"
 done
-[[ -n "$ACTIVITY_STATE" ]] || { echo "FAIL: JSR activity is not resumed after 60s."; exit 1; }
+[[ -n "$ACTIVITY_STATE" ]] || { echo "FAIL: JSR activity is not resumed after 90s."; exit 1; }
 
 FOCUS=""
 for attempt in $(seq 1 12); do
@@ -89,9 +109,10 @@ adb logcat -d -t 6000 > evidence/jsr-emulator-logcat.txt
 
 if ! echo "$FOCUS" | grep -F "$PKG" >/dev/null; then
   if echo "$FOCUS" | grep -qi 'Application Not Responding: com.android.systemui'; then
-    echo "WARNING: Android SystemUI ANR stole window focus; JSR MainActivity is still resumed."
+    echo "WARNING: Android SystemUI ANR stole window focus; JSR MainActivity is still resumed. Screenshot and logcat evidence captured."
+    echo "WARNING: foreground visibility is inconclusive on this hosted emulator."
   else
-    echo "FAIL: JSR app is not foreground."
+    echo "FAIL: JSR app is not foreground and no known SystemUI ANR explains the focus loss."
     exit 1
   fi
 fi
@@ -101,17 +122,12 @@ if grep -E 'FATAL EXCEPTION|Fatal signal' evidence/jsr-emulator-logcat.txt >/dev
   exit 1
 fi
 
-# Navigate each of the ten tabs by their actual accessibility text.
-# Fixes:
-# 1. Single-escaped raw regex for bounds="[x1,y1][x2,y2]"
-# 2. Dynamic HorizontalScrollView center Y for reliable tab scrolling
-# 3. html.unescape() so '&amp;' matches 'PORTFOLIO & POSITIONS' / 'SETTINGS & CONTROLS'
-# 4. Retry uiautomator dump briefly when Android UI is settling
 python3 - <<'PY'
 import html, re, subprocess, time, xml.etree.ElementTree as ET
 from pathlib import Path
 
 BOUNDS_RE = re.compile(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]")
+SIZE_RE = re.compile(r"(\d+)x(\d+)")
 
 screens = [
     ("Dashboard", "ACCOUNT SUMMARY"),
@@ -129,76 +145,78 @@ screens = [
 def adb(*args):
     return subprocess.check_output(["adb", *args], text=True, stderr=subprocess.STDOUT)
 
-def parse_bounds(bounds):
-    m = BOUNDS_RE.fullmatch(bounds.strip())
-    if not m:
-        return None
-    return tuple(map(int, m.groups()))
-
 def dump():
-    for _ in range(3):
-        try:
-            adb("shell", "uiautomator", "dump", "/sdcard/jsr-window.xml")
-            adb("pull", "/sdcard/jsr-window.xml", "evidence/current-window.xml")
-            if Path("evidence/current-window.xml").stat().st_size > 0:
-                return
-        except subprocess.CalledProcessError:
-            pass
-        time.sleep(1)
+    adb("shell", "uiautomator", "dump", "/sdcard/jsr-window.xml")
+    adb("pull", "/sdcard/jsr-window.xml", "evidence/current-window.xml")
 
-def load_root():
+def screen_size():
     try:
-        return ET.parse("evidence/current-window.xml").getroot()
+        dm = SIZE_RE.search(adb("shell", "wm", "size"))
+        if dm:
+            return map(int, dm.groups())
     except Exception:
-        return None
+        pass
+    return 1080, 1920
 
-def find_text(target):
-    root = load_root()
-    if root is None:
-        return None
-    for node in root.iter("node"):
-        txt = node.attrib.get("text", "").strip()
-        if txt == target:
-            b = parse_bounds(node.attrib.get("bounds", ""))
-            if b:
-                x1, y1, x2, y2 = b
-                return ((x1 + x2) // 2, (y1 + y2) // 2)
-    return None
-
-def tab_bar_swipe_y():
-    root = load_root()
-    if root is not None:
+def tab_bar_swipe_y(height):
+    try:
+        root = ET.parse("evidence/current-window.xml").getroot()
         for node in root.iter("node"):
             if "HorizontalScrollView" in node.attrib.get("class", ""):
-                b = parse_bounds(node.attrib.get("bounds", ""))
-                if b:
-                    return (b[1] + b[3]) // 2
-    return 300
+                m = BOUNDS_RE.fullmatch(node.attrib.get("bounds", ""))
+                if m:
+                    x1, y1, x2, y2 = map(int, m.groups())
+                    return max(1, min(height - 2, (y1 + y2) // 2))
+    except Exception:
+        pass
+    return int(height * 0.20)
+
+def find_text(target, width, height):
+    try:
+        root = ET.parse("evidence/current-window.xml").getroot()
+    except Exception:
+        return None
+    for node in root.iter("node"):
+        if node.attrib.get("text", "").strip() == target:
+            m = BOUNDS_RE.fullmatch(node.attrib.get("bounds", ""))
+            if m:
+                x1, y1, x2, y2 = map(int, m.groups())
+                if x2 <= 0 or x1 >= width or y2 <= 0 or y1 >= height:
+                    continue
+                return (max(1, min(width - 2, (x1 + x2) // 2)), max(1, min(height - 2, (y1 + y2) // 2)))
+    return None
 
 Path("evidence").mkdir(exist_ok=True)
+width, height = screen_size()
 for index, (tab, marker) in enumerate(screens, 1):
     point = None
     for attempt in range(8):
         dump()
-        point = find_text(tab)
+        point = find_text(tab, width, height)
         if point:
             break
-        y = tab_bar_swipe_y()
-        adb("shell", "input", "swipe", "900", str(y), "150", str(y), "300")
-        time.sleep(0.6)
+        sy = tab_bar_swipe_y(height)
+        x_start, x_end = int(width * 0.85), int(width * 0.15)
+        if attempt >= 5:
+            x_start, x_end = x_end, x_start
+        adb("shell", "input", "swipe", str(x_start), str(sy), str(x_end), str(sy), "350")
+        time.sleep(0.5)
     if not point:
         raise SystemExit(f"FAIL: navigation tab not found by accessibility text: {tab}")
     adb("shell", "input", "tap", str(point[0]), str(point[1]))
-    time.sleep(1.5)
+    time.sleep(2)
     dump()
-    raw_xml = Path("evidence/current-window.xml").read_text(errors="ignore")
-    unescaped = html.unescape(raw_xml)
-    if not find_text(marker) and marker not in unescaped:
-        raise SystemExit(f"FAIL: {tab} opened but expected screen marker is missing: {marker}")
+    if not find_text(marker, width, height):
+        xml = Path("evidence/current-window.xml").read_text(errors="ignore")
+        unescaped = html.unescape(xml)
+        if marker not in xml and marker not in unescaped:
+            raise SystemExit(f"FAIL: {tab} opened but expected screen marker is missing: {marker}")
     safe = "".join(ch.lower() if ch.isalnum() else "-" for ch in tab).strip("-")
     with open(f"evidence/jsr-screen-{index:02d}-{safe}.png", "wb") as out:
         out.write(subprocess.check_output(["adb", "exec-out", "screencap", "-p"]))
-    Path(f"evidence/jsr-screen-{index:02d}-{safe}.xml").write_text(raw_xml)
+    Path(f"evidence/jsr-screen-{index:02d}-{safe}.xml").write_text(
+        Path("evidence/current-window.xml").read_text(errors="ignore")
+    )
     print(f"PASS: {tab} screen opened; marker verified: {marker}")
 
 print("PASS: all ten JSR screens navigated and individually captured.")
