@@ -222,6 +222,11 @@ if "Secure Breeze Login" in initial_xml:
         tap_node(lambda a, k=key: a.get("content-desc") == k, key)
         type_text(value)
 
+    # The Android IME covers the save button on the emulator. Dismiss it
+    # before resolving the button's accessibility bounds and tapping it.
+    adb("shell", "input", "keyevent", "4")
+    time.sleep(1)
+    dump()
     tap_node(lambda a: a.get("text", "").strip() == "SAVE & OPEN ICICI BREEZE", "Save & Open ICICI Breeze button")
 
     # The app should accept the synthetic local token and open its trading UI.
