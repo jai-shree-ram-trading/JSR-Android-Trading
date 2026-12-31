@@ -252,6 +252,9 @@ class MainActivity : Activity() {
     private var configProfile = "main"
     private var configEditor: EditText? = null
     private var lastSimResult: JSONObject? = null
+    private var breezeSnapshot: JSONObject? = null
+    private var breezeFetching = false
+    private var breezeFetchError: String? = null
     private var ciSkipLoginGate = false
     private var loginSessionInput: EditText? = null
     private var showSecretsOnGate = false
@@ -330,6 +333,9 @@ class MainActivity : Activity() {
         } else {
             buildTerminalShell()
             refreshStatus()
+            if (hasTodayBreezeSession() && breezeSnapshot == null && !breezeFetching) {
+                fetchLiveBreezeSnapshot(silent = true)
+            }
         }
     }
 
@@ -779,21 +785,62 @@ class MainActivity : Activity() {
         })
         content.addView(statusCard)
 
+        val snap = breezeSnapshot
+        val funds = snap?.optJSONObject("funds")
+        val holdingsArr = snap?.optJSONArray("holdings")
+        val indicesObj = snap?.optJSONObject("indices")
+        val snapTime = snap?.optString("timestamp", "").orEmpty()
+        val snapErr = breezeFetchError ?: snap?.optString("error", "").orEmpty().takeIf { it.isNotBlank() && it != "null" }
+
+        val allocVal = funds?.let { if (it.isNull("allocated_equity")) null else it.optDouble("allocated_equity") }
+        val availVal = funds?.let { if (it.isNull("unallocated_balance")) null else it.optDouble("unallocated_balance") }
+        val bankVal = funds?.let { if (it.isNull("total_bank_balance")) null else it.optDouble("total_bank_balance") }
+        val primaryBalance = availVal ?: bankVal ?: allocVal
+
         content.addView(sectionTitle("ACCOUNT SUMMARY"))
         val summary = card()
-        summary.addView(label("TOTAL PORTFOLIO VALUE", 10, muted, true))
-        summary.addView(label("—", 32, white, true).apply { setPadding(0, dp(2), 0, dp(2)) })
-        summary.addView(label("Awaiting verified Breeze live feed", 11, muted, false))
+        val sumHead = row()
+        sumHead.addView(label("AVAILABLE BREEZE FUNDS", 10, muted, true), weightParams())
+        if (breezeFetching) {
+            sumHead.addView(pillBadge("FETCHING…", amber, amberSoft))
+        } else if (snap != null && snap.optBoolean("ok", false)) {
+            sumHead.addView(pillBadge("● LIVE $snapTime", green, greenSoft))
+        }
+        summary.addView(sumHead)
+        summary.addView(label(formatInr(primaryBalance), 30, white, true).apply { setPadding(0, dp(2), 0, dp(2)) })
+        summary.addView(label(
+            when {
+                breezeFetching -> "Fetching read-only funds, holdings & quotes from ICICI Breeze…"
+                snapErr != null -> "Breeze status: $snapErr"
+                snap != null && snap.optBoolean("ok", false) -> "Verified read-only snapshot from ICICI Breeze SDK"
+                else -> "Tap Refresh below after daily OTP login to fetch live funds & quotes."
+            },
+            11,
+            if (snapErr != null) amber else muted,
+            false,
+        ))
         val mRow = row().apply { setPadding(0, dp(12), 0, 0) }
-        mRow.addView(metric("DAY P&L", "—", "No live feed"), weightParams())
+        mRow.addView(metric("HOLDINGS", holdingsArr?.length()?.toString() ?: "—", if (holdingsArr != null) "Loaded" else "Not loaded"), weightParams())
         mRow.addView(spaceW(10))
-        mRow.addView(metric("AVAILABLE CASH", "—", "Not loaded"), weightParams())
+        mRow.addView(metric("ALLOCATED EQ", formatInr(allocVal), if (allocVal != null) "Breeze" else "Not loaded"), weightParams())
         summary.addView(mRow)
+        if (hasTodayBreezeSession()) {
+            summary.addView(actionButton(if (breezeFetching) "FETCHING LIVE DATA…" else "REFRESH LIVE BREEZE DATA", cyan, bg) {
+                if (!breezeFetching) fetchLiveBreezeSnapshot(silent = false)
+            })
+        }
         content.addView(summary)
 
         content.addView(sectionTitle("INDICES PREVIEW"))
         val idx = card()
         listOf("NIFTY 50", "BANK NIFTY").forEachIndexed { i, name ->
+            val q = indicesObj?.optJSONObject(name)
+            val ltpStr = if (q != null && !q.isNull("ltp")) "₹" + String.format(Locale.US, "%,.2f", q.optDouble("ltp")) else "—"
+            val chgStr = if (q != null && !q.isNull("chg_pct")) {
+                val c = q.optDouble("chg_pct")
+                (if (c >= 0) "+" else "") + String.format(Locale.US, "%.2f%%", c)
+            } else ""
+            val chgColor = if (q != null && q.optDouble("chg_pct", 0.0) >= 0) green else red
             val line = row().apply {
                 setPadding(dp(12), dp(10), dp(12), dp(10))
                 background = rounded(panelAlt, 10, border, 1)
@@ -802,7 +849,10 @@ class MainActivity : Activity() {
                 }
             }
             line.addView(label(name, 13, white, true), weightParams())
-            line.addView(label("—", 16, muted, true))
+            if (chgStr.isNotBlank()) {
+                line.addView(label(chgStr, 11, chgColor, true).apply { setPadding(0, 0, dp(8), 0) })
+            }
+            line.addView(label(ltpStr, 15, if (ltpStr == "—") muted else white, true))
             idx.addView(line)
         }
         content.addView(idx)
@@ -822,11 +872,17 @@ class MainActivity : Activity() {
     }
 
     private fun renderMarketWatch() {
+        val quotesObj = breezeSnapshot?.optJSONObject("quotes")
         val header = card()
         header.addView(label("NSE 50 WATCHLIST", 16, white, true))
-        header.addView(label("Source: original_engine/Config/NSE50.csv · Real symbols only. Quotes remain '—' until a verified Breeze feed connects.", 11, muted, false).apply {
+        header.addView(label("Source: original_engine/Config/NSE50.csv · Top 12 quotes auto-fetch live via read-only Breeze SDK; remaining show '—'.", 11, muted, false).apply {
             setPadding(0, dp(5), 0, 0)
         })
+        if (hasTodayBreezeSession()) {
+            header.addView(actionButton(if (breezeFetching) "FETCHING QUOTES…" else "REFRESH LIVE QUOTES", cyan, bg) {
+                if (!breezeFetching) fetchLiveBreezeSnapshot(silent = false)
+            })
+        }
         content.addView(header)
 
         val listCard = card()
@@ -838,13 +894,23 @@ class MainActivity : Activity() {
             })
             for (i in 0 until symbols.length()) {
                 val sym = symbols.getString(i)
+                val q = quotesObj?.optJSONObject(sym)
+                val ltpStr = if (q != null && !q.isNull("ltp")) "₹" + String.format(Locale.US, "%,.2f", q.optDouble("ltp")) else "—  (no feed)"
+                val chgStr = if (q != null && !q.isNull("chg_pct")) {
+                    val c = q.optDouble("chg_pct")
+                    (if (c >= 0) "+" else "") + String.format(Locale.US, "%.2f%%", c)
+                } else ""
+                val chgColor = if (q != null && q.optDouble("chg_pct", 0.0) >= 0) green else red
                 val line = row().apply {
                     setPadding(dp(12), dp(10), dp(12), dp(10))
                     background = rounded(if (i % 2 == 0) panelAlt else panel, 8, border, if (i % 2 == 0) 1 else 0)
                     layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) }
                 }
                 line.addView(label(sym, 13, white, true), weightParams())
-                line.addView(label("—  (no feed)", 11, muted, false))
+                if (chgStr.isNotBlank()) {
+                    line.addView(label(chgStr, 10, chgColor, true).apply { setPadding(0, 0, dp(8), 0) })
+                }
+                line.addView(label(ltpStr, 12, if (q != null) white else muted, q != null))
                 listCard.addView(line)
             }
         } catch (e: Exception) {
@@ -874,18 +940,63 @@ class MainActivity : Activity() {
     }
 
     private fun renderPortfolio() {
+        val holdingsArr = breezeSnapshot?.optJSONArray("holdings")
+        var totalInvested = 0.0
+        var hasInvested = false
+        if (holdingsArr != null) {
+            for (i in 0 until holdingsArr.length()) {
+                val h = holdingsArr.optJSONObject(i) ?: continue
+                if (!h.isNull("quantity") && !h.isNull("average_price")) {
+                    totalInvested += h.optDouble("quantity") * h.optDouble("average_price")
+                    hasInvested = true
+                }
+            }
+        }
+
         val box = card()
         box.addView(label("PORTFOLIO & POSITIONS", 16, white, true))
-        box.addView(label("Awaiting verified account & equity ledger data.", 12, amber, true).apply {
+        box.addView(label(
+            if (holdingsArr != null) "Loaded ${holdingsArr.length()} holdings from read-only Breeze account."
+            else "Awaiting verified account & equity ledger data.",
+            12,
+            if (holdingsArr != null) green else amber,
+            true,
+        ).apply {
             setPadding(0, dp(7), 0, dp(4))
         })
-        box.addView(label("Holdings, open positions, invested value, margin usage, and P&L populate only from the verified Breeze adapter and original equity_ledger.py.", 12, muted, false))
+        box.addView(label("Read-only view from ICICI Breeze get_portfolio_holdings(). Zero real orders can be placed from this APK.", 11, muted, false))
         val mRow = row().apply { setPadding(0, dp(14), 0, 0) }
-        mRow.addView(metric("OPEN POSITIONS", "—", "Not loaded"), weightParams())
+        mRow.addView(metric("HOLDINGS COUNT", holdingsArr?.length()?.toString() ?: "—", if (holdingsArr != null) "Breeze" else "Not loaded"), weightParams())
         mRow.addView(spaceW(10))
-        mRow.addView(metric("INVESTED VALUE", "—", "Not connected"), weightParams())
+        mRow.addView(metric("INVESTED VALUE", if (hasInvested) formatInr(totalInvested) else "—", if (hasInvested) "Avg cost" else "Not connected"), weightParams())
         box.addView(mRow)
+        if (hasTodayBreezeSession()) {
+            box.addView(actionButton(if (breezeFetching) "FETCHING HOLDINGS…" else "REFRESH PORTFOLIO HOLDINGS", cyan, bg) {
+                if (!breezeFetching) fetchLiveBreezeSnapshot(silent = false)
+            })
+        }
         content.addView(box)
+
+        if (holdingsArr != null && holdingsArr.length() > 0) {
+            val hCard = card()
+            hCard.addView(label("REAL HOLDINGS", 10, cyan, true).apply { setPadding(0, 0, 0, dp(8)) })
+            for (i in 0 until holdingsArr.length()) {
+                val h = holdingsArr.optJSONObject(i) ?: continue
+                val code = h.optString("stock_code", "—")
+                val qty = if (!h.isNull("quantity")) h.optDouble("quantity").toInt().toString() else "—"
+                val avg = if (!h.isNull("average_price")) "₹" + String.format(Locale.US, "%.2f", h.optDouble("average_price")) else "—"
+                val ltp = if (!h.isNull("ltp")) "₹" + String.format(Locale.US, "%.2f", h.optDouble("ltp")) else "—"
+                val rowView = row().apply {
+                    setPadding(dp(12), dp(10), dp(12), dp(10))
+                    background = rounded(if (i % 2 == 0) panelAlt else panel, 8, border, if (i % 2 == 0) 1 else 0)
+                    layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) }
+                }
+                rowView.addView(label("$code  ·  Qty $qty", 12, white, true), weightParams())
+                rowView.addView(label("Avg $avg  ·  LTP $ltp", 11, muted, false))
+                hCard.addView(rowView)
+            }
+            content.addView(hCard)
+        }
     }
 
     private fun renderOrders() {
@@ -1380,6 +1491,57 @@ class MainActivity : Activity() {
         } catch (e: Exception) {
             toast("Bridge error: ${e.javaClass.simpleName}: ${e.message}")
         }
+    }
+
+    private fun formatInr(value: Double?): String {
+        if (value == null) return "—"
+        return "₹" + String.format(Locale.US, "%,.2f", value)
+    }
+
+    private fun fetchLiveBreezeSnapshot(silent: Boolean = false) {
+        if (!hasTodayBreezeSession()) {
+            if (!silent) toast("Save today's Breeze session first")
+            return
+        }
+        breezeFetching = true
+        breezeFetchError = null
+        if (selectedTab in setOf("Dashboard", "Market Watch", "Portfolio")) showTab(selectedTab)
+        val topSymbolsJson = try {
+            val raw = assets.open("nse50_symbols.json").bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val all = JSONArray(raw)
+            val sub = JSONArray()
+            val limit = minOf(12, all.length())
+            for (i in 0 until limit) sub.put(all.getString(i))
+            sub.toString()
+        } catch (_: Exception) {
+            "[]"
+        }
+        Thread {
+            try {
+                syncRuntimeBridge(false)
+                val rawResp = bridgeModule().callAttr("fetch_breeze_snapshot", topSymbolsJson).toString()
+                val parsed = JSONObject(rawResp)
+                runOnUiThread {
+                    breezeFetching = false
+                    breezeSnapshot = parsed
+                    val err = parsed.optString("error", "").takeIf { it.isNotBlank() && it != "null" }
+                    breezeFetchError = err
+                    refreshStatus()
+                    if (selectedTab in setOf("Dashboard", "Market Watch", "Portfolio")) showTab(selectedTab)
+                    if (!silent) {
+                        if (parsed.optBoolean("ok", false)) toast("Breeze live data updated")
+                        else toast("Breeze fetch failed: ${err ?: "Check session/IP"}")
+                    }
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    breezeFetching = false
+                    breezeFetchError = "${e.javaClass.simpleName}: ${e.message ?: "Unknown error"}"
+                    if (selectedTab in setOf("Dashboard", "Market Watch", "Portfolio")) showTab(selectedTab)
+                    if (!silent) toast("Breeze fetch error: $breezeFetchError")
+                }
+            }
+        }.start()
     }
 
     private fun rounded(fill: Int, radiusDp: Int, strokeColor: Int = Color.TRANSPARENT, strokeDp: Int = 0) =

@@ -314,3 +314,189 @@ def get_engine_summary() -> str:
 def get_status() -> str:
     with _LOCK:
         return json.dumps(dict(_STATE), ensure_ascii=False)
+_LAST_SNAPSHOT = None
+
+
+def _safe_float(value):
+    if value is None or value == "":
+        return None
+    try:
+        return float(str(value).replace(",", "").strip())
+    except (TypeError, ValueError):
+        return None
+
+
+def _extract_quote_entry(resp):
+    """Extract real LTP and % change from Breeze get_quotes response without fabricating."""
+    if not isinstance(resp, dict):
+        return None
+    rows = resp.get("Success")
+    if not isinstance(rows, list) or not rows:
+        return None
+    row = rows[0] if isinstance(rows[0], dict) else {}
+    ltp = _safe_float(row.get("ltp"))
+    if ltp is None:
+        return None
+    prev = _safe_float(row.get("previous_close"))
+    chg_pct = _safe_float(row.get("ltp_percent_change"))
+    if chg_pct is None and prev and prev > 0:
+        chg_pct = ((ltp - prev) / prev) * 100.0
+    return {
+        "ltp": round(ltp, 2),
+        "prev_close": round(prev, 2) if prev is not None else None,
+        "chg_pct": round(chg_pct, 2) if chg_pct is not None else None,
+    }
+
+
+def fetch_breeze_snapshot(symbols_json: str = "[]") -> str:
+    """Read-only ICICI Breeze account, holdings, indices, and top watchlist quotes fetch.
+
+    Never places, modifies, or cancels orders. Returns exact errors on failure.
+    """
+    global _LAST_SNAPSHOT
+    import time
+    with _LOCK:
+        creds = dict(_RUNTIME_CREDENTIALS)
+    api_key = (creds.get("BREEZE_API_KEY") or "").strip()
+    api_secret = (creds.get("BREEZE_API_SECRET") or "").strip()
+    session_token = (creds.get("BREEZE_SESSION_TOKEN") or "").strip()
+
+    if not api_key or not api_secret or not session_token:
+        creds.clear()
+        payload = {
+            "ok": False,
+            "error": "Breeze API Key, Secret, or today's Session Token missing in runtime bridge.",
+            "timestamp": time.strftime("%H:%M:%S"),
+            "funds": None,
+            "holdings": [],
+            "indices": {},
+            "quotes": {},
+        }
+        return json.dumps(payload, ensure_ascii=False)
+
+    try:
+        requested = json.loads(symbols_json or "[]")
+        if not isinstance(requested, list):
+            requested = []
+    except Exception:
+        requested = []
+    # Keep network calls bounded on mobile so UI updates quickly
+    symbols = [str(s).strip().upper() for s in requested if str(s).strip()][:12]
+
+    try:
+        from breeze_connect import BreezeConnect
+        breeze = BreezeConnect(api_key=api_key)
+        breeze.generate_session(api_secret=api_secret, session_token=session_token)
+
+        # 1. Funds (read-only)
+        funds_out = None
+        funds_err = None
+        try:
+            f_resp = breeze.get_funds()
+            if isinstance(f_resp, dict) and isinstance(f_resp.get("Success"), dict):
+                f = f_resp["Success"]
+                funds_out = {
+                    "total_bank_balance": _safe_float(f.get("total_bank_balance")),
+                    "allocated_equity": _safe_float(f.get("allocated_equity")),
+                    "unallocated_balance": _safe_float(f.get("unallocated_balance")),
+                    "block_by_trade_equity": _safe_float(f.get("block_by_trade_equity")),
+                }
+            elif isinstance(f_resp, dict) and f_resp.get("Error"):
+                funds_err = str(f_resp.get("Error"))
+        except Exception as exc:
+            funds_err = f"{type(exc).__name__}: {exc}"
+
+        # 2. Holdings (read-only)
+        holdings_out = []
+        holdings_err = None
+        try:
+            h_resp = breeze.get_portfolio_holdings()
+            if isinstance(h_resp, dict) and isinstance(h_resp.get("Success"), list):
+                for item in h_resp["Success"][:50]:
+                    if not isinstance(item, dict):
+                        continue
+                    code = str(item.get("stock_code") or "").strip().upper()
+                    if not code:
+                        continue
+                    qty = _safe_float(item.get("quantity"))
+                    avg = _safe_float(item.get("average_price"))
+                    ltp = _safe_float(item.get("current_market_price"))
+                    pnl = _safe_float(item.get("profit_and_loss"))
+                    holdings_out.append({
+                        "stock_code": code,
+                        "exchange": str(item.get("exchange_code") or "NSE"),
+                        "quantity": qty,
+                        "average_price": round(avg, 2) if avg is not None else None,
+                        "ltp": round(ltp, 2) if ltp is not None else None,
+                        "pnl": round(pnl, 2) if pnl is not None else None,
+                    })
+            elif isinstance(h_resp, dict) and h_resp.get("Error"):
+                holdings_err = str(h_resp.get("Error"))
+        except Exception as exc:
+            holdings_err = f"{type(exc).__name__}: {exc}"
+
+        # 3. Indices (NIFTY 50 & BANK NIFTY)
+        indices_out = {}
+        for display_name, stock_code in (("NIFTY 50", "NIFTY"), ("BANK NIFTY", "CNXBAN")):
+            try:
+                q_resp = breeze.get_quotes(
+                    stock_code=stock_code,
+                    exchange_code="NSE",
+                    product_type="cash",
+                )
+                entry = _extract_quote_entry(q_resp)
+                if entry is not None:
+                    indices_out[display_name] = entry
+            except Exception:
+                pass
+
+        # 4. Top NSE50 Watchlist Quotes (read-only)
+        quotes_out = {}
+        for sym in symbols:
+            try:
+                q_resp = breeze.get_quotes(
+                    stock_code=sym,
+                    exchange_code="NSE",
+                    product_type="cash",
+                )
+                entry = _extract_quote_entry(q_resp)
+                if entry is not None:
+                    quotes_out[sym] = entry
+            except Exception:
+                pass
+
+        errors = [e for e in (funds_err, holdings_err) if e]
+        payload = {
+            "ok": True,
+            "error": "; ".join(errors) if errors else None,
+            "timestamp": time.strftime("%H:%M:%S"),
+            "funds": funds_out,
+            "holdings": holdings_out,
+            "indices": indices_out,
+            "quotes": quotes_out,
+            "live_execution_locked": True,
+        }
+        with _LOCK:
+            _LAST_SNAPSHOT = payload
+        return json.dumps(payload, ensure_ascii=False)
+    except Exception as exc:
+        payload = {
+            "ok": False,
+            "error": f"{type(exc).__name__}: {exc}",
+            "timestamp": time.strftime("%H:%M:%S"),
+            "funds": None,
+            "holdings": [],
+            "indices": {},
+            "quotes": {},
+            "live_execution_locked": True,
+        }
+        with _LOCK:
+            _LAST_SNAPSHOT = payload
+        return json.dumps(payload, ensure_ascii=False)
+    finally:
+        creds.clear()
+
+
+def get_cached_breeze_snapshot() -> str:
+    with _LOCK:
+        return json.dumps(_LAST_SNAPSHOT or {}, ensure_ascii=False)
