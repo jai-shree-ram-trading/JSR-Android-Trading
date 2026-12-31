@@ -283,6 +283,9 @@ jobs:
           path: |
             evidence/jsr-emulator-home.png
             evidence/jsr-emulator-window.xml
+            evidence/jsr-emulator-login.png
+            evidence/jsr-emulator-login.xml
+            evidence/jsr-emulator-test-summary.json
             evidence/jsr-emulator-strategy.png
             evidence/jsr-emulator-logcat.txt
           if-no-files-found: ignore
