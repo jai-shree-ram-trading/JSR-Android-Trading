@@ -832,7 +832,7 @@ class MainActivity : Activity() {
 
         val c = card()
         val hdr = row()
-        hdr.addView(label("ACTIVE SUMMARY (LAPTOP VIEW)", 11, Color.rgb(251, 191, 36), true), weightParams())
+        hdr.addView(label("ACCOUNT SUMMARY (LAPTOP VIEW)", 11, Color.rgb(251, 191, 36), true), weightParams())
         hdr.addView(label("PAPER ON · LIVE LOCKED", 9, green, true))
         c.addView(hdr)
 
@@ -1342,8 +1342,21 @@ class MainActivity : Activity() {
                         }
                         base.put("quotes", mergedQ)
                         breezeSnapshot = base
-                        if (!silent) toast("Live $indexName loaded: ${mwLiveSymbols.size} stocks — fetching live prices…")
-                        if (hasTodayBreezeSession()) fetchLiveBreezeSnapshot(silent = true, fastOnly = true)
+                        if (!silent) {
+                            if (hasTodayBreezeSession()) {
+                                val batchNote = if (mwLiveSymbols.size > 100) "Top 100/batch" else "${mwLiveSymbols.size} stocks"
+                                AlertDialog.Builder(this@MainActivity)
+                                    .setTitle("Fetch Live $indexName Prices?")
+                                    .setMessage("List loaded (${mwLiveSymbols.size} stocks). Fetch live Breeze quotes for $batchNote now? Choosing 'List Only' saves battery.")
+                                    .setNegativeButton("List Only", null)
+                                    .setPositiveButton("Fetch Prices") { _, _ ->
+                                        fetchLiveBreezeSnapshot(silent = false, fastOnly = true)
+                                    }
+                                    .show()
+                            } else {
+                                toast("Live $indexName list loaded: ${mwLiveSymbols.size} stocks")
+                            }
+                        }
                     } else if (!silent) {
                         toast("Using packaged NSE50 list (Breeze live quotes active)")
                     }
