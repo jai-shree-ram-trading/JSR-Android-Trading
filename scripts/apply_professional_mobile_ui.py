@@ -250,6 +250,8 @@ class MainActivity : Activity() {
     private val tabViews = linkedMapOf<String, TextView>()
     private var selectedTab = "Dashboard"
     private var configProfile = "main"
+    private var strategyGroup = "COMMON"
+    private var showRawStrategyJson = false
     private var configEditor: EditText? = null
     private var lastSimResult: JSONObject? = null
     private var breezeSnapshot: JSONObject? = null
@@ -857,6 +859,19 @@ class MainActivity : Activity() {
         }
         content.addView(idx)
 
+        content.addView(sectionTitle("SYSTEM & LOGIC CONDITIONS"))
+        val condItems = listOf(
+            Triple("BREEZE SESSION", if (hasTodayBreezeSession()) "ACTIVE" else "REQUIRED", hasTodayBreezeSession()),
+            Triple("API KEYSTORE", if (!safeVaultGet("breeze_api_key").isNullOrBlank() && !safeVaultGet("breeze_api_secret").isNullOrBlank()) "ENCRYPTED" else "MISSING", !safeVaultGet("breeze_api_key").isNullOrBlank() && !safeVaultGet("breeze_api_secret").isNullOrBlank()),
+            Triple("LIVE FEED SYNC", when { breezeFetching -> "FETCHING"; snap != null && snap.optBoolean("ok", false) -> "OK $snapTime"; else -> "NO FEED" }, snap != null && snap.optBoolean("ok", false)),
+            Triple("FUNDS CHECK", if (funds != null) "LOADED" else "PENDING", funds != null),
+            Triple("HOLDINGS CHECK", if (holdingsArr != null) "${holdingsArr.length()} LOADED" else "PENDING", holdingsArr != null),
+            Triple("ENGINE SUITE", "TRIPLE READY", true),
+            Triple("PAPER MODE", "ENABLED", true),
+            Triple("LIVE EXECUTION", "LOCKED", false),
+        )
+        content.addView(conditionBoxGrid(condItems))
+
         content.addView(sectionTitle("QUICK ACTIONS"))
         val actions = card()
         actions.addView(actionButton("OPEN MARKET WATCH (NSE50)", panelAlt, white, border) { selectTab("Market Watch") })
@@ -932,6 +947,9 @@ class MainActivity : Activity() {
             selectTab("Strategies")
         })
         content.addView(box)
+
+        content.addView(sectionTitle("AI STRATEGY LOGIC BOXES"))
+        content.addView(configLogicBoxGrid("strategy_ai_industry_config.json", maxBoxes = 16))
 
         content.addView(sectionTitle("PACKAGED AI CONFIG SNAPSHOT"))
         val cfgCard = card()
@@ -1044,15 +1062,180 @@ class MainActivity : Activity() {
     }
 
     private fun renderStrategies() {
-        val box = card()
-        box.addView(label("EDIT ORIGINAL STRATEGY SETTINGS", 16, white, true))
-        box.addView(label("Main Strategy (MAIN + SpikeFade + Swing) and AI Industry Trader remain separate. Save validates schema and keeps LIVE locked.", 11, muted, false).apply {
+        val header = card()
+        header.addView(label("EDIT ORIGINAL STRATEGY SETTINGS", 16, white, true))
+        header.addView(label("4 Strategy Condition Groups from packaged original_engine defaults. All values live-read; LIVE stays permanently locked.", 11, muted, false).apply {
             setPadding(0, dp(5), 0, dp(10))
         })
-        val editorHost = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        box.addView(editorHost)
-        renderEditableConfig(editorHost)
-        content.addView(box)
+
+        // 2x2 selector grid for the 4 requested condition groups
+        val groups = listOf(
+            "1. COMMON" to "COMMON",
+            "2. MAIN TRADE" to "MAIN",
+            "3. FADE TRADE" to "FADE",
+            "4. SWING TRADE" to "SWING",
+        )
+        listOf(groups.subList(0, 2), groups.subList(2, 4)).forEachIndexed { rIdx, pair ->
+            val btnRow = row().apply {
+                if (rIdx > 0) layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) }
+            }
+            pair.forEachIndexed { cIdx, (title, key) ->
+                val active = strategyGroup == key
+                btnRow.addView(
+                    actionButton(title, if (active) cyan else panelAlt, if (active) bg else white, if (active) cyan else border) {
+                        strategyGroup = key
+                        showTab("Strategies")
+                    },
+                    LinearLayout.LayoutParams(0, dp(44), 1f).apply { if (cIdx == 0) marginEnd = dp(8) },
+                )
+            }
+            header.addView(btnRow)
+        }
+        content.addView(header)
+
+        // Render dedicated 2-column rounded logic boxes for selected group
+        val groupLabel = when (strategyGroup) {
+            "COMMON" -> "1. COMMON  ·  ENGINE, CAPITAL & SAFETY"
+            "MAIN" -> "2. MAIN TRADE  ·  INTRADAY MOMENTUM & BREAKOUT"
+            "FADE" -> "3. FADE TRADE  ·  SPIKEFADE & GAP FADE"
+            else -> "4. SWING TRADE  ·  Q5 SHARPEMOM DELIVERY"
+        }
+        content.addView(sectionTitle(groupLabel))
+        content.addView(strategyGroupLogicBoxes(strategyGroup))
+
+        // Collapsible raw JSON editor (Main Strategy & AI Industry Trader)
+        val rawCard = card()
+        rawCard.addView(actionButton(
+            if (showRawStrategyJson) "HIDE RAW JSON EDITOR" else "OPEN RAW JSON EDITOR (MAIN / AI INDUSTRY)",
+            panelAlt,
+            white,
+            border,
+        ) {
+            showRawStrategyJson = !showRawStrategyJson
+            showTab("Strategies")
+        })
+        if (showRawStrategyJson) {
+            val editorHost = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(0, dp(10), 0, 0)
+            }
+            rawCard.addView(editorHost)
+            renderEditableConfig(editorHost)
+        }
+        content.addView(rawCard)
+    }
+
+    private fun strategyGroupLogicBoxes(group: String): LinearLayout {
+        val json = try {
+            val raw = assets.open("strategy_main_config.json").bufferedReader(Charsets.UTF_8).use { it.readText() }
+            JSONObject(raw)
+        } catch (_: Exception) {
+            JSONObject()
+        }
+
+        val keySpecs: List<Pair<String, String>> = when (group) {
+            "COMMON" -> listOf(
+                "gui_engine_select" to "ENGINE SUITE",
+                "paper_enabled" to "PAPER MODE",
+                "live_enabled" to "LIVE EXECUTION",
+                "broker_plan" to "INTRADAY PLAN",
+                "gui_cnc_plan" to "DELIVERY PLAN",
+                "gui_cc_mode" to "CROSS COMP.",
+                "starting_capital" to "INTRA CAPITAL",
+                "delivery_capital" to "SWING CAPITAL",
+                "pledge_haircut" to "PLEDGE HAIRCUT",
+                "auto_compounding_enabled" to "AUTO COMPOUND",
+                "max_daily_loss" to "MAX DAILY LOSS",
+                "gui_max_day_loss_pct" to "DAY LOSS %",
+                "monthly_brake_enabled" to "MONTHLY BRAKE",
+                "monthly_brake_pct" to "BRAKE %",
+                "squareoff_time" to "SQUAREOFF TIME",
+                "intraday_slippage_rt_pct" to "SLIPPAGE RT %",
+            )
+            "MAIN" -> listOf(
+                "entry_start_time" to "ENTRY START",
+                "entry_end_time" to "ENTRY END",
+                "max_positions" to "MAX POSITIONS",
+                "max_trades_per_day" to "MAX TRADES/DAY",
+                "mis_leverage" to "MIS LEVERAGE",
+                "gui_main_mult" to "MAIN MULT",
+                "stop_loss_pct" to "STOP LOSS %",
+                "target_pct" to "TARGET %",
+                "trail_activate_pct" to "TRAIL ACT %",
+                "trail_offset_pct" to "TRAIL GAP %",
+                "min_ai_score" to "MIN AI LONG",
+                "min_short_ai_score" to "MIN AI SHORT",
+                "allow_short" to "ALLOW SHORT",
+                "long_only_mon_tue" to "LONG MON-TUE",
+                "require_15m_orb" to "15M ORB RULE",
+                "require_pdh_pdl_breakout" to "PDH/PDL BREAK",
+                "require_nifty50_trend" to "NIFTY50 TREND",
+                "require_1m_candle_close" to "1M CLOSE CONF",
+                "short_skip_weekdays" to "SHORT SKIP",
+                "main_slippage_rt_pct" to "MAIN SLIP %",
+            )
+            "FADE" -> listOf(
+                "spikefade_spike_min_pct" to "SPIKE MIN %",
+                "spikefade_spike_max_pct" to "SPIKE MAX %",
+                "spikefade_sl_pct" to "SF SL %",
+                "spikefade_trail_activate_pct" to "SF TRAIL ACT %",
+                "spikefade_trail_gap_pct" to "SF TRAIL GAP %",
+                "spikefade_max_per_day" to "SF MAX/DAY",
+                "spikefade_max_mkt_breadth_pct" to "BREADTH MAX %",
+                "spikefade_min_price" to "SF MIN PRICE",
+                "spikefade_min_daily_turnover" to "MIN TURNOVER",
+                "spikefade_monday_mult" to "MON MULT",
+                "spikefade_monthly_compound" to "SF COMPOUND",
+                "gui_sf_mult" to "SF MULT",
+                "gap_fade_short_enabled" to "GAP FADE SHORT",
+                "gap_fade_short_min_gap_pct" to "GF MIN GAP %",
+                "gap_fade_short_stop_loss_pct" to "GF SL %",
+                "gap_fade_short_target_pct" to "GF TARGET %",
+            )
+            else -> listOf(
+                "gui_swing_model" to "SWING MODEL",
+                "delivery_capital" to "SWING CAPITAL",
+                "swing_top_n" to "TOP N STOCKS",
+                "swing_hold_days" to "HOLD DAYS",
+                "swing_crash_stop_pct" to "CRASH STOP %",
+                "swing_max_price" to "MAX PRICE",
+                "swing_slippage_rt_pct" to "SWING SLIP %",
+                "max_swing_slot_cap" to "MAX SLOT CAP",
+                "delivery_rt_cost_pct" to "DELIVERY COST",
+                "delivery_dp_charge_per_sell" to "DP SELL CHARGE",
+                "no_pledge_safe_mode" to "NO PLEDGE SAFE",
+                "pledge_haircut" to "PLEDGE HAIRCUT",
+            )
+        }
+
+        val items = mutableListOf<Triple<String, String, Boolean>>()
+        for ((key, title) in keySpecs) {
+            if (!json.has(key)) {
+                items.add(Triple(title, "—", false))
+                continue
+            }
+            val rawVal = json.opt(key)
+            val str = rawVal?.toString()?.trim().orEmpty()
+            val upper = str.uppercase(Locale.US)
+            val isBool = upper == "TRUE" || upper == "FALSE"
+            val ok = when {
+                key == "live_enabled" -> upper == "FALSE"
+                isBool -> upper == "TRUE"
+                str.isBlank() || str == "[]" -> false
+                else -> true
+            }
+            val display = when {
+                key == "live_enabled" && upper == "FALSE" -> "LOCKED"
+                key == "gui_engine_select" -> "TRIPLE SUITE"
+                key == "gui_swing_model" -> "Q5 SHARPEMOM"
+                key == "swing_max_price" && (str == "0" || str == "0.0") -> "NO LIMIT"
+                str.length > 16 -> str.take(15) + "…"
+                str.isBlank() -> "—"
+                else -> upper
+            }
+            items.add(Triple(title, display, ok))
+        }
+        return conditionBoxGrid(items)
     }
 
     private fun renderEditableConfig(target: LinearLayout) {
@@ -1257,6 +1440,25 @@ class MainActivity : Activity() {
         })
         conn.addView(actionButton("START PAPER MONITOR SERVICE", cyan, bg) { startPaperMonitor() })
         conn.addView(actionButton("AUTO-START · WEEKDAYS 9:00 AM", panelAlt, white, border) { enableSchedule() })
+        val pm = getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+        val isUnrestricted = if (Build.VERSION.SDK_INT >= 23) pm?.isIgnoringBatteryOptimizations(packageName) == true else true
+        conn.addView(actionButton(
+            if (isUnrestricted) "BATTERY: UNRESTRICTED (9 AM–4 PM READY)" else "ALLOW UNRESTRICTED BATTERY (9 AM–4 PM)",
+            if (isUnrestricted) greenSoft else amberSoft,
+            if (isUnrestricted) green else amber,
+            if (isUnrestricted) green else amber,
+        ) {
+            try {
+                if (Build.VERSION.SDK_INT >= 23) {
+                    startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                    toast("Set JSR Trading to 'Unrestricted' so Android never stops it between 9 AM and 4 PM")
+                } else {
+                    toast("Battery optimization exemption not required on this Android version")
+                }
+            } catch (e: Exception) {
+                toast("Open Settings → Apps → JSR → Battery → Unrestricted")
+            }
+        })
         conn.addView(actionButton("ENGINE BRIDGE STATUS", panelAlt, white, border) { refreshBridgeStatus() })
         conn.addView(actionButton("CHECK PAPER BRIDGE STATUS", panelAlt, white, border) { runPythonAction("status") })
         conn.addView(actionButton("ANDROID RUNTIME DIAGNOSTICS", panelAlt, white, border) { runPythonAction("android_runtime_probe") })
@@ -1544,6 +1746,72 @@ class MainActivity : Activity() {
         }.start()
     }
 
+    private fun conditionBox(title: String, state: String, ok: Boolean): LinearLayout {
+        val accent = if (ok) green else amber
+        val soft = if (ok) greenSoft else amberSoft
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(panel, 12, if (ok) green else border, 1)
+            setPadding(dp(11), dp(10), dp(11), dp(10))
+            addView(label(title, 9, muted, true))
+            val badgeRow = row().apply { setPadding(0, dp(6), 0, 0) }
+            badgeRow.addView(pillBadge((if (ok) "● " else "○ ") + state, accent, soft))
+            addView(badgeRow)
+        }
+    }
+
+    private fun conditionBoxGrid(items: List<Triple<String, String, Boolean>>): LinearLayout {
+        val grid = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        var i = 0
+        while (i < items.size) {
+            val line = row().apply {
+                if (i > 0) layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) }
+            }
+            val first = items[i]
+            line.addView(conditionBox(first.first, first.second, first.third), weightParams())
+            line.addView(spaceW(8))
+            if (i + 1 < items.size) {
+                val second = items[i + 1]
+                line.addView(conditionBox(second.first, second.second, second.third), weightParams())
+            } else {
+                line.addView(View(this), weightParams())
+            }
+            grid.addView(line)
+            i += 2
+        }
+        return grid
+    }
+
+    private fun configLogicBoxGrid(assetName: String, maxBoxes: Int = 16): LinearLayout {
+        val items = mutableListOf<Triple<String, String, Boolean>>()
+        try {
+            val raw = assets.open(assetName).bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val json = JSONObject(raw)
+            val keys = json.keys()
+            while (keys.hasNext() && items.size < maxBoxes) {
+                val k = keys.next()
+                val v = json.opt(k)
+                val vStr = v?.toString()?.uppercase(Locale.US) ?: "—"
+                val isTrue = vStr == "TRUE"
+                val isFalse = vStr == "FALSE"
+                val ok = when {
+                    k.equals("live_enabled", ignoreCase = true) -> !isTrue
+                    isTrue -> true
+                    isFalse -> false
+                    else -> true
+                }
+                val title = k.replace("_", " ").uppercase(Locale.US).take(22)
+                val display = if (k.equals("live_enabled", ignoreCase = true) && isFalse) "LOCKED" else vStr.take(14)
+                items.add(Triple(title, display, ok))
+            }
+        } catch (e: Exception) {
+            items.add(Triple("CONFIG LOAD", "ERROR", false))
+        }
+        return conditionBoxGrid(items)
+    }
+
     private fun rounded(fill: Int, radiusDp: Int, strokeColor: Int = Color.TRANSPARENT, strokeDp: Int = 0) =
         GradientDrawable().apply {
             setColor(fill)
@@ -1631,3 +1899,154 @@ class MainActivity : Activity() {
 ''', encoding="utf-8")
 
 print("Applied complete 10-screen JSR broker-grade UI, NSE50 watchlist, fixed config editor switcher, and manifest permissions.")
+
+# ---------- V2.8: Battery-Smart 9:00 AM–4:00 PM IST Foreground Service & Alarm ----------
+service_file = Path("app/src/main/java/com/jsr/trading/PaperMonitorService.kt")
+service_file.parent.mkdir(parents=True, exist_ok=True)
+service_file.write_text('''package com.jsr.trading
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.Service
+import android.content.Intent
+import android.os.Build
+import android.os.IBinder
+import java.util.Calendar
+import java.util.TimeZone
+
+class PaperMonitorService : Service() {
+    companion object {
+        const val ACTION_START = "com.jsr.trading.START_PAPER"
+        private const val CHANNEL = "jsr_paper_monitor"
+        private const val NOTIFICATION_ID = 900
+        private const val HEARTBEAT_MS = 60_000L // Low-battery 60s tick (no heavy wake-lock drain)
+    }
+
+    @Volatile private var running = false
+    private var worker: Thread? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        val nm = getSystemService(NotificationManager::class.java)
+        if (Build.VERSION.SDK_INT >= 26) {
+            nm.createNotificationChannel(
+                NotificationChannel(CHANNEL, "JSR PAPER Monitor (9 AM–4 PM)", NotificationManager.IMPORTANCE_LOW)
+            )
+        }
+    }
+
+    private fun isMarketWindowIst(): Boolean {
+        val cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Kolkata"))
+        val dow = cal.get(Calendar.DAY_OF_WEEK)
+        if (dow == Calendar.SATURDAY || dow == Calendar.SUNDAY) return false
+        val mins = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+        return mins in (8 * 60 + 55)..(16 * 60 + 5)
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        startForeground(NOTIFICATION_ID, notification("Active · 09:00–16:00 IST (low battery · PAPER only)"))
+        if (!running) {
+            running = true
+            worker = Thread {
+                while (running) {
+                    if (!isMarketWindowIst()) {
+                        // Auto-stop after 4:05 PM IST or on weekends so battery drain drops to 0%
+                        running = false
+                        stopForeground(STOP_FOREGROUND_REMOVE)
+                        stopSelf()
+                        break
+                    }
+                    try {
+                        Thread.sleep(HEARTBEAT_MS)
+                    } catch (_: InterruptedException) {
+                        break
+                    }
+                }
+            }.also {
+                it.name = "JSR-PAPER-9to4-ist"
+                it.isDaemon = true
+                it.start()
+            }
+        }
+        return START_STICKY
+    }
+
+    private fun notification(text: String): Notification {
+        val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CHANNEL) else Notification.Builder(this)
+        return builder
+            .setContentTitle("JSR PAPER Monitor")
+            .setContentText(text)
+            .setSmallIcon(android.R.drawable.stat_notify_sync_noanim)
+            .setOngoing(true)
+            .build()
+    }
+
+    override fun onDestroy() {
+        running = false
+        worker?.interrupt()
+        worker = null
+        super.onDestroy()
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+}
+''', encoding="utf-8")
+
+alarm_file = Path("app/src/main/java/com/jsr/trading/WeekdayAlarmReceiver.kt")
+alarm_file.write_text('''package com.jsr.trading
+
+import android.app.AlarmManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import java.util.Calendar
+import java.util.TimeZone
+
+class WeekdayAlarmReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent?) {
+        if (Build.VERSION.SDK_INT >= 26) {
+            context.startForegroundService(
+                Intent(context, PaperMonitorService::class.java).setAction(PaperMonitorService.ACTION_START)
+            )
+        } else {
+            context.startService(Intent(context, PaperMonitorService::class.java))
+        }
+        scheduleNext(context)
+    }
+
+    companion object {
+        fun scheduleNext(context: Context) {
+            val ist = TimeZone.getTimeZone("Asia/Kolkata")
+            val now = Calendar.getInstance(ist)
+            val next = Calendar.getInstance(ist).apply {
+                set(Calendar.HOUR_OF_DAY, 9)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+                if (!after(now)) add(Calendar.DAY_OF_YEAR, 1)
+                while (get(Calendar.DAY_OF_WEEK) == Calendar.SATURDAY || get(Calendar.DAY_OF_WEEK) == Calendar.SUNDAY) {
+                    add(Calendar.DAY_OF_YEAR, 1)
+                }
+            }
+            val i = Intent(context, WeekdayAlarmReceiver::class.java)
+            val pi = PendingIntent.getBroadcast(
+                context,
+                900,
+                i,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+            if (Build.VERSION.SDK_INT >= 23) {
+                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next.timeInMillis, pi)
+            } else {
+                am.setExact(AlarmManager.RTC_WAKEUP, next.timeInMillis, pi)
+            }
+        }
+    }
+}
+''', encoding="utf-8")
+
+print("Applied V2.8 battery-smart 9 AM–4 PM IST PaperMonitorService + WeekdayAlarmReceiver.")

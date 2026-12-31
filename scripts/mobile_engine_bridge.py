@@ -348,10 +348,63 @@ def _extract_quote_entry(resp):
     }
 
 
-def fetch_breeze_snapshot(symbols_json: str = "[]") -> str:
-    """Read-only ICICI Breeze account, holdings, indices, and top watchlist quotes fetch.
+def _breeze_rest_get(path: str, body_dict: dict, headers: dict, timeout: int = 12) -> dict:
+    """Direct HTTPS GET with JSON body to api.icicidirect.com (avoids SDK SecurityMaster.zip crash)."""
+    import http.client
+    import ssl
+    payload = json.dumps(body_dict, separators=(",", ":"))
+    conn = http.client.HTTPSConnection("api.icicidirect.com", timeout=timeout, context=ssl.create_default_context())
+    try:
+        conn.request("GET", path, body=payload.encode("utf-8"), headers=headers)
+        resp = conn.getresponse()
+        raw = resp.read().decode("utf-8", errors="replace")
+        try:
+            data = json.loads(raw) if raw.strip() else {}
+        except ValueError:
+            return {"Status": resp.status, "Error": f"Non-JSON response (HTTP {resp.status})"}
+        if isinstance(data, dict) and resp.status >= 400 and not data.get("Error"):
+            data["Error"] = f"HTTP {resp.status}"
+        return data if isinstance(data, dict) else {"Status": resp.status, "Error": "Unexpected response format"}
+    finally:
+        conn.close()
 
-    Never places, modifies, or cancels orders. Returns exact errors on failure.
+
+def _breeze_signed_headers(api_key: str, api_secret: str, session_token: str, body_dict: dict) -> dict:
+    """Official ICICI Breeze v1 SHA-256 checksum header."""
+    import hashlib
+    from datetime import datetime, timezone
+    ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    payload = json.dumps(body_dict, separators=(",", ":"))
+    checksum = hashlib.sha256((ts + payload + api_secret).encode("utf-8")).hexdigest()
+    return {
+        "Content-Type": "application/json",
+        "X-Checksum": "token " + checksum,
+        "X-Timestamp": ts,
+        "X-AppKey": api_key,
+        "X-SessionToken": session_token,
+    }
+
+
+def _breeze_exchange_session(api_key: str, api_session: str) -> str:
+    """Exchange daily API_Session for X-SessionToken via official /customerdetails REST API."""
+    body = {"SessionToken": api_session, "AppKey": api_key}
+    resp = _breeze_rest_get(
+        "/breezeapi/api/v1/customerdetails",
+        body,
+        {"Content-Type": "application/json"},
+    )
+    success = resp.get("Success")
+    if isinstance(success, dict) and success.get("session_token"):
+        return str(success["session_token"]).strip()
+    err = resp.get("Error") or resp.get("Message") or f"HTTP {resp.get('Status', 'unknown')}"
+    raise RuntimeError(f"Breeze session exchange failed: {err}")
+
+
+def fetch_breeze_snapshot(symbols_json: str = "[]") -> str:
+    """Read-only ICICI Breeze REST v1 account, holdings, indices & top watchlist quotes fetch.
+
+    Uses direct Breeze HTTPS REST API so Android/Chaquopy never hits breeze-connect==1.0.13's
+    SecurityMaster.zip / get_stock_token_value crash. Zero order placement calls exist here.
     """
     global _LAST_SNAPSHOT
     import time
@@ -359,11 +412,11 @@ def fetch_breeze_snapshot(symbols_json: str = "[]") -> str:
         creds = dict(_RUNTIME_CREDENTIALS)
     api_key = (creds.get("BREEZE_API_KEY") or "").strip()
     api_secret = (creds.get("BREEZE_API_SECRET") or "").strip()
-    session_token = (creds.get("BREEZE_SESSION_TOKEN") or "").strip()
+    api_session = (creds.get("BREEZE_SESSION_TOKEN") or "").strip()
 
-    if not api_key or not api_secret or not session_token:
+    if not api_key or not api_secret or not api_session:
         creds.clear()
-        payload = {
+        return json.dumps({
             "ok": False,
             "error": "Breeze API Key, Secret, or today's Session Token missing in runtime bridge.",
             "timestamp": time.strftime("%H:%M:%S"),
@@ -371,8 +424,8 @@ def fetch_breeze_snapshot(symbols_json: str = "[]") -> str:
             "holdings": [],
             "indices": {},
             "quotes": {},
-        }
-        return json.dumps(payload, ensure_ascii=False)
+            "live_execution_locked": True,
+        }, ensure_ascii=False)
 
     try:
         requested = json.loads(symbols_json or "[]")
@@ -380,20 +433,22 @@ def fetch_breeze_snapshot(symbols_json: str = "[]") -> str:
             requested = []
     except Exception:
         requested = []
-    # Keep network calls bounded on mobile so UI updates quickly
     symbols = [str(s).strip().upper() for s in requested if str(s).strip()][:12]
 
     try:
-        from breeze_connect import BreezeConnect
-        breeze = BreezeConnect(api_key=api_key)
-        breeze.generate_session(api_secret=api_secret, session_token=session_token)
+        x_session_token = _breeze_exchange_session(api_key, api_session)
 
         # 1. Funds (read-only)
         funds_out = None
         funds_err = None
         try:
-            f_resp = breeze.get_funds()
-            if isinstance(f_resp, dict) and isinstance(f_resp.get("Success"), dict):
+            f_body = {}
+            f_resp = _breeze_rest_get(
+                "/breezeapi/api/v1/funds",
+                f_body,
+                _breeze_signed_headers(api_key, api_secret, x_session_token, f_body),
+            )
+            if isinstance(f_resp.get("Success"), dict):
                 f = f_resp["Success"]
                 funds_out = {
                     "total_bank_balance": _safe_float(f.get("total_bank_balance")),
@@ -401,8 +456,8 @@ def fetch_breeze_snapshot(symbols_json: str = "[]") -> str:
                     "unallocated_balance": _safe_float(f.get("unallocated_balance")),
                     "block_by_trade_equity": _safe_float(f.get("block_by_trade_equity")),
                 }
-            elif isinstance(f_resp, dict) and f_resp.get("Error"):
-                funds_err = str(f_resp.get("Error"))
+            elif f_resp.get("Error"):
+                funds_err = str(f_resp["Error"])
         except Exception as exc:
             funds_err = f"{type(exc).__name__}: {exc}"
 
@@ -410,8 +465,13 @@ def fetch_breeze_snapshot(symbols_json: str = "[]") -> str:
         holdings_out = []
         holdings_err = None
         try:
-            h_resp = breeze.get_portfolio_holdings()
-            if isinstance(h_resp, dict) and isinstance(h_resp.get("Success"), list):
+            h_body = {}
+            h_resp = _breeze_rest_get(
+                "/breezeapi/api/v1/portfolioholdings",
+                h_body,
+                _breeze_signed_headers(api_key, api_secret, x_session_token, h_body),
+            )
+            if isinstance(h_resp.get("Success"), list):
                 for item in h_resp["Success"][:50]:
                     if not isinstance(item, dict):
                         continue
@@ -430,8 +490,8 @@ def fetch_breeze_snapshot(symbols_json: str = "[]") -> str:
                         "ltp": round(ltp, 2) if ltp is not None else None,
                         "pnl": round(pnl, 2) if pnl is not None else None,
                     })
-            elif isinstance(h_resp, dict) and h_resp.get("Error"):
-                holdings_err = str(h_resp.get("Error"))
+            elif h_resp.get("Error"):
+                holdings_err = str(h_resp["Error"])
         except Exception as exc:
             holdings_err = f"{type(exc).__name__}: {exc}"
 
@@ -439,10 +499,11 @@ def fetch_breeze_snapshot(symbols_json: str = "[]") -> str:
         indices_out = {}
         for display_name, stock_code in (("NIFTY 50", "NIFTY"), ("BANK NIFTY", "CNXBAN")):
             try:
-                q_resp = breeze.get_quotes(
-                    stock_code=stock_code,
-                    exchange_code="NSE",
-                    product_type="cash",
+                q_body = {"stock_code": stock_code, "exchange_code": "NSE", "product_type": "cash"}
+                q_resp = _breeze_rest_get(
+                    "/breezeapi/api/v1/quotes",
+                    q_body,
+                    _breeze_signed_headers(api_key, api_secret, x_session_token, q_body),
                 )
                 entry = _extract_quote_entry(q_resp)
                 if entry is not None:
@@ -454,10 +515,11 @@ def fetch_breeze_snapshot(symbols_json: str = "[]") -> str:
         quotes_out = {}
         for sym in symbols:
             try:
-                q_resp = breeze.get_quotes(
-                    stock_code=sym,
-                    exchange_code="NSE",
-                    product_type="cash",
+                q_body = {"stock_code": sym, "exchange_code": "NSE", "product_type": "cash"}
+                q_resp = _breeze_rest_get(
+                    "/breezeapi/api/v1/quotes",
+                    q_body,
+                    _breeze_signed_headers(api_key, api_secret, x_session_token, q_body),
                 )
                 entry = _extract_quote_entry(q_resp)
                 if entry is not None:
