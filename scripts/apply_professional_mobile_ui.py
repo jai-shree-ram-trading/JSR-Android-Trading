@@ -857,19 +857,6 @@ class MainActivity : Activity() {
         }
         content.addView(idx)
 
-        content.addView(sectionTitle("SYSTEM & LOGIC CONDITIONS"))
-        val condItems = listOf(
-            Triple("BREEZE SESSION", if (hasTodayBreezeSession()) "ACTIVE" else "REQUIRED", hasTodayBreezeSession()),
-            Triple("API KEYSTORE", if (!safeVaultGet("breeze_api_key").isNullOrBlank() && !safeVaultGet("breeze_api_secret").isNullOrBlank()) "ENCRYPTED" else "MISSING", !safeVaultGet("breeze_api_key").isNullOrBlank() && !safeVaultGet("breeze_api_secret").isNullOrBlank()),
-            Triple("LIVE FEED SYNC", when { breezeFetching -> "FETCHING"; snap != null && snap.optBoolean("ok", false) -> "OK $snapTime"; else -> "NO FEED" }, snap != null && snap.optBoolean("ok", false)),
-            Triple("FUNDS CHECK", if (funds != null) "LOADED" else "PENDING", funds != null),
-            Triple("HOLDINGS CHECK", if (holdingsArr != null) "${holdingsArr.length()} LOADED" else "PENDING", holdingsArr != null),
-            Triple("ENGINE SUITE", "TRIPLE READY", true),
-            Triple("PAPER MODE", "ENABLED", true),
-            Triple("LIVE EXECUTION", "LOCKED", false),
-        )
-        content.addView(conditionBoxGrid(condItems))
-
         content.addView(sectionTitle("QUICK ACTIONS"))
         val actions = card()
         actions.addView(actionButton("OPEN MARKET WATCH (NSE50)", panelAlt, white, border) { selectTab("Market Watch") })
@@ -945,9 +932,6 @@ class MainActivity : Activity() {
             selectTab("Strategies")
         })
         content.addView(box)
-
-        content.addView(sectionTitle("AI STRATEGY LOGIC BOXES"))
-        content.addView(configLogicBoxGrid("strategy_ai_industry_config.json", maxBoxes = 16))
 
         content.addView(sectionTitle("PACKAGED AI CONFIG SNAPSHOT"))
         val cfgCard = card()
@@ -1558,72 +1542,6 @@ class MainActivity : Activity() {
                 }
             }
         }.start()
-    }
-
-    private fun conditionBox(title: String, state: String, ok: Boolean): LinearLayout {
-        val accent = if (ok) green else amber
-        val soft = if (ok) greenSoft else amberSoft
-        return LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = rounded(panel, 12, if (ok) green else border, 1)
-            setPadding(dp(11), dp(10), dp(11), dp(10))
-            addView(label(title, 9, muted, true))
-            val badgeRow = row().apply { setPadding(0, dp(6), 0, 0) }
-            badgeRow.addView(pillBadge((if (ok) "● " else "○ ") + state, accent, soft))
-            addView(badgeRow)
-        }
-    }
-
-    private fun conditionBoxGrid(items: List<Triple<String, String, Boolean>>): LinearLayout {
-        val grid = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-        var i = 0
-        while (i < items.size) {
-            val line = row().apply {
-                if (i > 0) layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) }
-            }
-            val first = items[i]
-            line.addView(conditionBox(first.first, first.second, first.third), weightParams())
-            line.addView(spaceW(8))
-            if (i + 1 < items.size) {
-                val second = items[i + 1]
-                line.addView(conditionBox(second.first, second.second, second.third), weightParams())
-            } else {
-                line.addView(View(this), weightParams())
-            }
-            grid.addView(line)
-            i += 2
-        }
-        return grid
-    }
-
-    private fun configLogicBoxGrid(assetName: String, maxBoxes: Int = 16): LinearLayout {
-        val items = mutableListOf<Triple<String, String, Boolean>>()
-        try {
-            val raw = assets.open(assetName).bufferedReader(Charsets.UTF_8).use { it.readText() }
-            val json = JSONObject(raw)
-            val keys = json.keys()
-            while (keys.hasNext() && items.size < maxBoxes) {
-                val k = keys.next()
-                val v = json.opt(k)
-                val vStr = v?.toString()?.uppercase(Locale.US) ?: "—"
-                val isTrue = vStr == "TRUE"
-                val isFalse = vStr == "FALSE"
-                val ok = when {
-                    k.equals("live_enabled", ignoreCase = true) -> !isTrue
-                    isTrue -> true
-                    isFalse -> false
-                    else -> true
-                }
-                val title = k.replace("_", " ").uppercase(Locale.US).take(22)
-                val display = if (k.equals("live_enabled", ignoreCase = true) && isFalse) "LOCKED" else vStr.take(14)
-                items.add(Triple(title, display, ok))
-            }
-        } catch (e: Exception) {
-            items.add(Triple("CONFIG LOAD", "ERROR", false))
-        }
-        return conditionBoxGrid(items)
     }
 
     private fun rounded(fill: Int, radiusDp: Int, strokeColor: Int = Color.TRANSPARENT, strokeDp: Int = 0) =
