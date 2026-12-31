@@ -1787,23 +1787,26 @@ class MainActivity : Activity() {
     private fun configLogicBoxGrid(assetName: String, maxBoxes: Int = 16): LinearLayout {
         val items = mutableListOf<Triple<String, String, Boolean>>()
         try {
+            // The build step deliberately writes redacted config snapshots as a JSON
+            // array of {section,key,value} rows. Parse that exact schema (not JSONObject).
             val raw = assets.open(assetName).bufferedReader(Charsets.UTF_8).use { it.readText() }
-            val json = JSONObject(raw)
-            val keys = json.keys()
-            while (keys.hasNext() && items.size < maxBoxes) {
-                val k = keys.next()
-                val v = json.opt(k)
-                val vStr = v?.toString()?.uppercase(Locale.US) ?: "—"
-                val isTrue = vStr == "TRUE"
-                val isFalse = vStr == "FALSE"
+            val entries = JSONArray(raw)
+            for (i in 0 until minOf(entries.length(), maxBoxes)) {
+                val entry = entries.optJSONObject(i) ?: continue
+                val key = entry.optString("key", "").trim()
+                if (key.isEmpty() || key == "__SECTION__") continue
+                val value = entry.optString("value", "—")
+                val valueUpper = value.uppercase(Locale.US)
+                val isTrue = valueUpper == "TRUE"
+                val isFalse = valueUpper == "FALSE"
                 val ok = when {
-                    k.equals("live_enabled", ignoreCase = true) -> !isTrue
+                    key.equals("live_enabled", ignoreCase = true) -> !isTrue
                     isTrue -> true
                     isFalse -> false
                     else -> true
                 }
-                val title = k.replace("_", " ").uppercase(Locale.US).take(22)
-                val display = if (k.equals("live_enabled", ignoreCase = true) && isFalse) "LOCKED" else vStr.take(14)
+                val title = key.replace("_", " ").uppercase(Locale.US).take(22)
+                val display = if (key.equals("live_enabled", ignoreCase = true) && isFalse) "LOCKED" else valueUpper.take(14)
                 items.add(Triple(title, display, ok))
             }
         } catch (e: Exception) {
