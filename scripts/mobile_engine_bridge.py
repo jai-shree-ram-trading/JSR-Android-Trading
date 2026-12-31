@@ -438,6 +438,16 @@ def fetch_breeze_snapshot(symbols_json: str = "[]") -> str:
     try:
         x_session_token = _breeze_exchange_session(api_key, api_session)
 
+        diagnostics = {"session": "ok", "funds": "pending", "holdings": "pending", "indices": {}, "quotes": {}}
+
+        def response_state(resp, expected_type):
+            if isinstance(resp, dict) and isinstance(resp.get("Success"), expected_type):
+                return "ok" if (not isinstance(resp["Success"], (list, dict)) or bool(resp["Success"])) else "empty"
+            if isinstance(resp, dict) and resp.get("Error"):
+                status = resp.get("Status")
+                return "failed" + (f" (HTTP {int(status)})" if str(status).isdigit() else "")
+            return "empty_or_unrecognized"
+
         # 1. Funds (read-only)
         funds_out = None
         funds_err = None
@@ -448,6 +458,7 @@ def fetch_breeze_snapshot(symbols_json: str = "[]") -> str:
                 f_body,
                 _breeze_signed_headers(api_key, api_secret, x_session_token, f_body),
             )
+            diagnostics["funds"] = response_state(f_resp, dict)
             if isinstance(f_resp.get("Success"), dict):
                 f = f_resp["Success"]
                 funds_out = {
@@ -471,6 +482,7 @@ def fetch_breeze_snapshot(symbols_json: str = "[]") -> str:
                 h_body,
                 _breeze_signed_headers(api_key, api_secret, x_session_token, h_body),
             )
+            diagnostics["holdings"] = response_state(h_resp, list)
             if isinstance(h_resp.get("Success"), list):
                 for item in h_resp["Success"][:50]:
                     if not isinstance(item, dict):
@@ -506,10 +518,11 @@ def fetch_breeze_snapshot(symbols_json: str = "[]") -> str:
                     _breeze_signed_headers(api_key, api_secret, x_session_token, q_body),
                 )
                 entry = _extract_quote_entry(q_resp)
+                diagnostics["indices"][display_name] = "ok" if entry is not None else response_state(q_resp, list)
                 if entry is not None:
                     indices_out[display_name] = entry
-            except Exception:
-                pass
+            except Exception as exc:
+                diagnostics["indices"][display_name] = f"failed ({type(exc).__name__})"
 
         # 4. Top NSE50 Watchlist Quotes (read-only)
         quotes_out = {}
@@ -522,10 +535,11 @@ def fetch_breeze_snapshot(symbols_json: str = "[]") -> str:
                     _breeze_signed_headers(api_key, api_secret, x_session_token, q_body),
                 )
                 entry = _extract_quote_entry(q_resp)
+                diagnostics["quotes"][sym] = "ok" if entry is not None else response_state(q_resp, list)
                 if entry is not None:
                     quotes_out[sym] = entry
-            except Exception:
-                pass
+            except Exception as exc:
+                diagnostics["quotes"][sym] = f"failed ({type(exc).__name__})"
 
         errors = [e for e in (funds_err, holdings_err) if e]
         payload = {
@@ -536,6 +550,7 @@ def fetch_breeze_snapshot(symbols_json: str = "[]") -> str:
             "holdings": holdings_out,
             "indices": indices_out,
             "quotes": quotes_out,
+            "diagnostics": diagnostics,
             "live_execution_locked": True,
         }
         with _LOCK:
