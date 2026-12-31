@@ -288,5 +288,7 @@ jobs:
             evidence/jsr-emulator-test-summary.json
             evidence/jsr-emulator-strategy.png
             evidence/jsr-emulator-logcat.txt
+            evidence/jsr-screen-*.png
+            evidence/jsr-screen-*.xml
           if-no-files-found: ignore
           retention-days: 14
