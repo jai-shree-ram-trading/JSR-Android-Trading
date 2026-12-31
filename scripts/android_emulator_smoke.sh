@@ -61,7 +61,7 @@ adb shell am start -W -n "$PKG/.MainActivity"
 sleep 3
 adb shell uiautomator dump /sdcard/jsr-gate.xml >/dev/null 2>&1 || true
 adb pull /sdcard/jsr-gate.xml evidence/jsr-login-gate.xml >/dev/null 2>&1 || true
-if ! grep -q "Daily Breeze Login" evidence/jsr-login-gate.xml 2>/dev/null; then
+if ! grep -q "100cr" evidence/jsr-login-gate.xml 2>/dev/null; then
   echo "FAIL: Strict Daily Breeze Login Gate marker missing on cold launch."
   cat evidence/jsr-login-gate.xml 2>/dev/null || true
   exit 1

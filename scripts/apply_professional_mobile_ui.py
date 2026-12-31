@@ -428,7 +428,7 @@ class MainActivity : Activity() {
             setPadding(0, dp(14), 0, dp(2))
             letterSpacing = 0.08f
         })
-        body.addView(label("Daily Breeze Login", 25, white, true).apply {
+        body.addView(label("100cr", 28, white, true).apply {
             gravity = Gravity.CENTER
             setPadding(0, 0, 0, dp(6))
         })
