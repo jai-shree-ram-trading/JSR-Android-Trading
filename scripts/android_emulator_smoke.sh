@@ -204,7 +204,9 @@ if "Secure Breeze Login" in initial_xml:
         adb("shell", "input", "text", value.replace(" ", "%s"))
         time.sleep(0.25)
 
-    # Verify required credential controls, then enter harmless synthetic values.
+    # Supply all three local fields together. A synthetic session token is
+    # stored locally by the app and opens the authenticated UI shell; no broker
+    # authentication/API request or order execution is performed.
     required = ["breeze_api_key", "breeze_api_secret", "breeze_session_token"]
     for key in required:
         if key not in initial_xml:
@@ -215,19 +217,15 @@ if "Secure Breeze Login" in initial_xml:
     for key, value in [
         ("breeze_api_key", "CI_TEST_API_KEY"),
         ("breeze_api_secret", "CI_TEST_API_SECRET"),
+        ("breeze_session_token", "CI_TEST_SESSION_TOKEN"),
     ]:
         tap_node(lambda a, k=key: a.get("content-desc") == k, key)
         type_text(value)
 
     tap_node(lambda a: a.get("text", "").strip() == "SAVE & OPEN ICICI BREEZE", "Save & Open ICICI Breeze button")
 
-    # App opens the official Breeze URL and displays a session-paste dialog.
-    tap_node(lambda a: a.get("content-desc") == "breeze_session_paste_input", "Breeze session paste input")
-    type_text("CI_TEST_SESSION_TOKEN")
-    tap_node(lambda a: a.get("text", "").strip() == "Save & Sync", "Save & Sync session action")
-
-    # A synthetic token only verifies local Keystore-to-AI-screen navigation.
-    # It is never used to contact ICICI or run the trading engine.
+    # The app should accept the synthetic local token and open its trading UI.
+    # This verifies navigation only; it does not contact ICICI or place orders.
     ai_marker_ok = False
     for attempt in range(15):
         dump()
@@ -237,7 +235,7 @@ if "Secure Breeze Login" in initial_xml:
             break
         time.sleep(1)
     if not ai_marker_ok:
-        raise SystemExit("FAIL: synthetic session flow did not reach AI Industry Trader screen")
+        raise SystemExit("FAIL: synthetic local session did not reach AI Industry Trader screen")
 
     Path("evidence/jsr-emulator-login.png").write_bytes(
         subprocess.check_output(["adb", "exec-out", "screencap", "-p"])
