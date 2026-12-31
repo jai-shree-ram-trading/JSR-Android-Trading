@@ -191,8 +191,30 @@ if "Secure Breeze Login" in initial_xml:
     missing = [item for item in required_gate_text if item not in initial_xml and html.unescape(item) not in initial_xml]
     if missing:
         raise SystemExit("FAIL: credential gate missing expected controls: " + ", ".join(missing))
+    # Capture an explicitly named login-gate screenshot and machine-readable scope.
+    # Never label this as a strategy/dashboard screenshot or imply authenticated coverage.
+    Path("evidence/jsr-emulator-login.png").write_bytes(
+        subprocess.check_output(["adb", "exec-out", "screencap", "-p"])
+    )
+    Path("evidence/jsr-emulator-login.xml").write_text(initial_xml, encoding="utf-8")
+    summary = {
+        "result": "PASS",
+        "unauthenticated_login_gate": "PASS",
+        "credential_fields": "PASS",
+        "authenticated_trading_screens": "SKIPPED",
+        "skip_reason": "No user-authorized Breeze session is injected into CI.",
+        "screens_navigated": [],
+        "broker_connectivity": "NOT_TESTED",
+        "market_data": "NOT_TESTED",
+        "paper_order_lifecycle": "NOT_TESTED",
+        "live_orders": "LOCKED_NOT_TESTED"
+    }
+    Path("evidence/jsr-emulator-test-summary.json").write_text(
+        json.dumps(summary, indent=2) + "\\n", encoding="utf-8"
+    )
     print("PASS: unauthenticated launch shows secure Breeze credential gate with all three fields and login action.")
     print("SKIP: authenticated trading tabs require a user-authorized Breeze session; CI does not inject credentials.")
+    print("EVIDENCE: login screenshot, accessibility tree, and explicit test-scope JSON captured.")
     raise SystemExit(0)
 
 for index, (tab, marker) in enumerate(screens, 1):
