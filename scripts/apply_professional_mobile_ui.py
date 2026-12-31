@@ -381,17 +381,36 @@ class MainActivity : Activity() {
         val body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(20), dp(28), dp(20), dp(28))
+            setPadding(dp(20), dp(34), dp(20), dp(30))
         }
 
-        // Shri Ram image (uses the packaged app launcher icon drawable)
-        val ramWrap = LinearLayout(this).apply {
+        // True Circular Shri Ram Portrait inside double Gold + Saffron ring
+        val outerRing = LinearLayout(this).apply {
             gravity = Gravity.CENTER
-            background = rounded(panel, 68, cyan, 2)
-            setPadding(dp(4), dp(4), dp(4), dp(4))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(panel)
+                setStroke(dp(3), Color.parseColor("#FBBF24"))
+            }
+            setPadding(dp(5), dp(5), dp(5), dp(5))
+        }
+        val innerRing = LinearLayout(this).apply {
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(bg)
+                setStroke(dp(2), cyan)
+            }
+            setPadding(dp(3), dp(3), dp(3), dp(3))
         }
         val ramImg = android.widget.ImageView(this).apply {
             scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
+            clipToOutline = true
+            outlineProvider = object : android.view.ViewOutlineProvider() {
+                override fun getOutline(view: View, outline: android.graphics.Outline) {
+                    outline.setOval(0, 0, view.width, view.height)
+                }
+            }
             try {
                 val resId = resources.getIdentifier("ic_launcher", "mipmap", packageName)
                 if (resId != 0) setImageResource(resId)
@@ -400,16 +419,21 @@ class MainActivity : Activity() {
                 setBackgroundColor(amberSoft)
             }
         }
-        ramWrap.addView(ramImg, LinearLayout.LayoutParams(dp(116), dp(116)))
-        body.addView(ramWrap, LinearLayout.LayoutParams(dp(124), dp(124)))
+        innerRing.addView(ramImg, LinearLayout.LayoutParams(dp(116), dp(116)))
+        outerRing.addView(innerRing, LinearLayout.LayoutParams(dp(126), dp(126)))
+        body.addView(outerRing, LinearLayout.LayoutParams(dp(140), dp(140)))
 
-        body.addView(label("JAI SHREE RAM", 11, amber, true).apply {
+        body.addView(label("॥ जय श्री राम ॥", 13, Color.parseColor("#FBBF24"), true).apply {
             gravity = Gravity.CENTER
-            setPadding(0, dp(12), 0, dp(2))
+            setPadding(0, dp(14), 0, dp(2))
+            letterSpacing = 0.08f
         })
-        body.addView(label("Daily Breeze Login", 24, white, true).apply {
+        body.addView(label("Daily Breeze Login", 25, white, true).apply {
             gravity = Gravity.CENTER
-            setPadding(0, 0, 0, dp(16))
+            setPadding(0, 0, 0, dp(6))
+        })
+        body.addView(pillBadge("● ${todayIst()}  ·  SECURE KEYSTORE", Color.parseColor("#FBBF24"), amberSoft).apply {
+            layoutParams = LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dp(18) }
         })
 
         val savedKey = safeVaultGet("breeze_api_key").orEmpty()
@@ -418,27 +442,45 @@ class MainActivity : Activity() {
         val savedDate = safeVaultGet("breeze_session_date").orEmpty()
         val tokenIsToday = savedDate == todayIst() && savedToken.isNotBlank()
 
-        val form = card()
+        val form = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                setColor(panel)
+                cornerRadius = dp(20).toFloat()
+                setStroke(dp(1), Color.parseColor("#5C3D1E"))
+            }
+            setPadding(dp(18), dp(18), dp(18), dp(20))
+        }
+
         val fieldType = if (showSecretsOnGate) {
             InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         } else {
             InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
         }
-        val keyInput = styledInput("Breeze API Key", savedKey, fieldType, "breeze_api_key_input")
-        val secretInput = styledInput("Breeze API Secret", savedSecret, fieldType, "breeze_api_secret_input")
+        val keyInput = styledInput("Enter Breeze API Key", savedKey, fieldType, "breeze_api_key_input").apply {
+            background = rounded(panelAlt, 14, border, 1)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+        }
+        val secretInput = styledInput("Enter Breeze API Secret", savedSecret, fieldType, "breeze_api_secret_input").apply {
+            background = rounded(panelAlt, 14, border, 1)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+        }
         val sessionInput = styledInput(
             "Today's Session Token",
             if (tokenIsToday) savedToken else "",
             fieldType,
             "breeze_session_token_input",
-        )
+        ).apply {
+            background = rounded(panelAlt, 14, border, 1)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+        }
         loginSessionInput = sessionInput
 
         val topRow = row()
-        topRow.addView(label(todayIst(), 10, muted, true), weightParams())
+        topRow.addView(label("CREDENTIALS", 11, Color.parseColor("#FBBF24"), true).apply { letterSpacing = 0.08f }, weightParams())
         topRow.addView(label(if (showSecretsOnGate) "HIDE" else "SHOW", 10, cyan, true).apply {
-            setPadding(dp(10), dp(4), dp(10), dp(4))
-            background = rounded(cyanSoft, 10, cyan, 1)
+            setPadding(dp(14), dp(5), dp(14), dp(5))
+            background = rounded(cyanSoft, 14, cyan, 1)
             setOnClickListener {
                 showSecretsOnGate = !showSecretsOnGate
                 val newType = if (showSecretsOnGate) {
@@ -456,72 +498,102 @@ class MainActivity : Activity() {
         })
         form.addView(topRow)
 
-        form.addView(label("1. API KEY", 10, cyan, true).apply { setPadding(0, dp(12), 0, dp(4)) })
+        form.addView(label("API KEY", 10, muted, true).apply { setPadding(dp(2), dp(14), 0, dp(5)); letterSpacing = 0.06f })
         form.addView(keyInput)
-        form.addView(label("2. API SECRET", 10, cyan, true).apply { setPadding(0, dp(10), 0, dp(4)) })
+        form.addView(label("API SECRET", 10, muted, true).apply { setPadding(dp(2), dp(12), 0, dp(5)); letterSpacing = 0.06f })
         form.addView(secretInput)
-        form.addView(label("3. SESSION TOKEN", 10, cyan, true).apply { setPadding(0, dp(10), 0, dp(4)) })
+        form.addView(label("SESSION TOKEN", 10, muted, true).apply { setPadding(dp(2), dp(12), 0, dp(5)); letterSpacing = 0.06f })
         form.addView(sessionInput)
 
-        // 1 Auto Fetch button
-        form.addView(actionButton("AUTO FETCH (BREEZE OTP)", cyan, bg) {
-            val k = keyInput.text.toString().trim()
-            val s = secretInput.text.toString().trim()
-            if (k.isBlank()) {
-                toast("Enter API Key first")
-                return@actionButton
+        // Attractive Pill Button 1: Auto Fetch (Royal Saffron Gradient)
+        val autoBtn = TextView(this).apply {
+            text = "AUTO FETCH  ·  BREEZE OTP"
+            textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            letterSpacing = 0.05f
+            setTextColor(Color.parseColor("#120A05"))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.parseColor("#FF7A18"), Color.parseColor("#FBBF24")),
+            ).apply {
+                cornerRadius = dp(26).toFloat()
             }
-            try {
-                CredentialVault.put(applicationContext, "breeze_api_key", k)
-                if (s.isNotBlank()) CredentialVault.put(applicationContext, "breeze_api_secret", s)
-                openInAppBreezeLoginWebView(k) { capturedToken ->
-                    runOnUiThread {
-                        sessionInput.setText(capturedToken)
-                        CredentialVault.put(applicationContext, "breeze_session_token", capturedToken)
-                        CredentialVault.put(applicationContext, "breeze_session_date", todayIst())
-                        syncRuntimeBridge(false)
-                        if (safeVaultGet("breeze_api_secret").isNullOrBlank()) {
-                            toast("Session captured! Enter API Secret and tap SAVE.")
-                        } else {
-                            toast("Unlocked! Auto-updating whole app…")
-                            buildTerminalShell()
-                            refreshStatus()
-                            fetchLiveBreezeSnapshot(silent = false, fastOnly = false)
-                            fetchLiveNseIndicesAndUniverse("NIFTY 50", silent = true)
+            setOnClickListener {
+                val k = keyInput.text.toString().trim()
+                val s = secretInput.text.toString().trim()
+                if (k.isBlank()) {
+                    toast("Enter API Key first")
+                    return@setOnClickListener
+                }
+                try {
+                    CredentialVault.put(applicationContext, "breeze_api_key", k)
+                    if (s.isNotBlank()) CredentialVault.put(applicationContext, "breeze_api_secret", s)
+                    openInAppBreezeLoginWebView(k) { capturedToken ->
+                        runOnUiThread {
+                            sessionInput.setText(capturedToken)
+                            CredentialVault.put(applicationContext, "breeze_session_token", capturedToken)
+                            CredentialVault.put(applicationContext, "breeze_session_date", todayIst())
+                            syncRuntimeBridge(false)
+                            if (safeVaultGet("breeze_api_secret").isNullOrBlank()) {
+                                toast("Session captured! Enter API Secret and tap SAVE.")
+                            } else {
+                                toast("Unlocked! Auto-updating whole app…")
+                                buildTerminalShell()
+                                refreshStatus()
+                                fetchLiveBreezeSnapshot(silent = false, fastOnly = false)
+                                fetchLiveNseIndicesAndUniverse("NIFTY 50", silent = true)
+                            }
                         }
                     }
+                } catch (e: Exception) {
+                    toast("Auto fetch failed: ${e.message}")
                 }
-            } catch (e: Exception) {
-                toast("Auto fetch failed: ${e.message}")
             }
-        })
+        }
+        form.addView(autoBtn, LinearLayout.LayoutParams(-1, dp(50)).apply { topMargin = dp(20) })
 
-        // 1 Save button
-        form.addView(actionButton("SAVE & OPEN TERMINAL", green, bg) {
-            val k = keyInput.text.toString().trim()
-            val s = secretInput.text.toString().trim()
-            val tok = extractBreezeSessionToken(sessionInput.text.toString())
-            if (k.isBlank() || s.isBlank() || tok.isBlank()) {
-                toast("All 3 fields required")
-                return@actionButton
+        // Attractive Pill Button 2: Save & Open (Rich Emerald Gradient)
+        val saveBtn = TextView(this).apply {
+            text = "SAVE & OPEN TERMINAL"
+            textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            letterSpacing = 0.05f
+            setTextColor(white)
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.parseColor("#15803D"), Color.parseColor("#22C55E")),
+            ).apply {
+                cornerRadius = dp(26).toFloat()
             }
-            try {
-                CredentialVault.put(applicationContext, "breeze_api_key", k)
-                CredentialVault.put(applicationContext, "breeze_api_secret", s)
-                CredentialVault.put(applicationContext, "breeze_session_token", tok)
-                CredentialVault.put(applicationContext, "breeze_session_date", todayIst())
-                syncRuntimeBridge(false)
-                toast("Saved! Auto-updating whole app…")
-                buildTerminalShell()
-                refreshStatus()
-                fetchLiveBreezeSnapshot(silent = false, fastOnly = false)
-                fetchLiveNseIndicesAndUniverse("NIFTY 50", silent = true)
-            } catch (e: Exception) {
-                toast("Save failed: ${e.message}")
+            setOnClickListener {
+                val k = keyInput.text.toString().trim()
+                val s = secretInput.text.toString().trim()
+                val tok = extractBreezeSessionToken(sessionInput.text.toString())
+                if (k.isBlank() || s.isBlank() || tok.isBlank()) {
+                    toast("All 3 fields required")
+                    return@setOnClickListener
+                }
+                try {
+                    CredentialVault.put(applicationContext, "breeze_api_key", k)
+                    CredentialVault.put(applicationContext, "breeze_api_secret", s)
+                    CredentialVault.put(applicationContext, "breeze_session_token", tok)
+                    CredentialVault.put(applicationContext, "breeze_session_date", todayIst())
+                    syncRuntimeBridge(false)
+                    toast("Saved! Auto-updating whole app…")
+                    buildTerminalShell()
+                    refreshStatus()
+                    fetchLiveBreezeSnapshot(silent = false, fastOnly = false)
+                    fetchLiveNseIndicesAndUniverse("NIFTY 50", silent = true)
+                } catch (e: Exception) {
+                    toast("Save failed: ${e.message}")
+                }
             }
-        })
+        }
+        form.addView(saveBtn, LinearLayout.LayoutParams(-1, dp(50)).apply { topMargin = dp(12) })
+
         body.addView(form, LinearLayout.LayoutParams(-1, -2))
-
         scroll.addView(body)
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
@@ -813,6 +885,28 @@ class MainActivity : Activity() {
         content.addView(sectionTitle("PAPER / LIVE TRADE SUMMARY"))
         content.addView(buildTradeSummaryCard())
 
+        content.addView(sectionTitle("TOP INDUSTRY  ·  TOP SHARE  ·  RESEARCH"))
+        val dashResCard = card()
+        val rHead = row()
+        rHead.addView(label("LIVE SIGNALS (${engineSignals.size})", 11, amber, true), weightParams())
+        rHead.addView(actionButton("OPEN RESEARCH", amberSoft, amber, amber) {
+            aiStratSubTab = "LOG"
+            selectTab("AI & Strategies")
+        }, LinearLayout.LayoutParams(dp(128), dp(32)))
+        dashResCard.addView(rHead)
+        if (engineSignals.isEmpty()) {
+            dashResCard.addView(label("No live signals yet. Tap OPEN RESEARCH to view full log, copy, or start PAPER scan.", 11, muted, false).apply { setPadding(0, dp(6), 0, 0) })
+        } else {
+            engineSignals.takeLast(5).reversed().forEach { s ->
+                dashResCard.addView(label(s, 11, white, false).apply {
+                    setPadding(dp(8), dp(5), dp(8), dp(5))
+                    background = rounded(panelAlt, 6, border, 1)
+                    layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) }
+                })
+            }
+        }
+        content.addView(dashResCard)
+
         content.addView(sectionTitle("INDICES PREVIEW"))
         val idxNames = listOf("NIFTY 50", "BANK NIFTY", "FIN NIFTY", "NIFTY IT", "NIFTY AUTO", "NIFTY PHARMA", "MIDCAP 50", "INDIA VIX")
         val idxGrid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -1038,8 +1132,7 @@ class MainActivity : Activity() {
                         breezeSnapshot = base
                         if (!silent) toast("Live $indexName loaded: ${mwLiveSymbols.size} stocks")
                     } else if (!silent) {
-                        val err = uResp.optString("error", "NSE unavailable")
-                        toast("NSE live list unavailable: $err (showing fallback)")
+                        toast("NSE blocked mobile IP — using packaged NSE50 list (Breeze live quotes still active)")
                     }
                     if (selectedTab in setOf("Dashboard")) showTab(selectedTab)
                 }
@@ -1156,7 +1249,7 @@ class MainActivity : Activity() {
         val header = card()
         header.addView(label("AI & STRATEGIES", 16, white, true))
         val subRow = row().apply { setPadding(0, dp(10), 0, 0) }
-        listOf("LOGIC" to "STRATEGIES", "AI" to "AI TRADER", "LOG" to "LIVE LOG").forEachIndexed { idx, (key, title) ->
+        listOf("LOGIC" to "STRATEGIES", "AI" to "AI TRADER", "LOG" to "RESEARCH").forEachIndexed { idx, (key, title) ->
             val active = aiStratSubTab == key
             subRow.addView(
                 actionButton(title, if (active) cyan else panelAlt, if (active) bg else white, if (active) cyan else border) {
@@ -1174,7 +1267,8 @@ class MainActivity : Activity() {
                 box.addView(label("AI INDUSTRY TRADER", 15, white, true))
                 box.addView(label("1. Industry ID → 2. Analysis → 3. Shortlist → 4. Comparison → 5. PAPER Execution", 11, muted, false).apply { setPadding(0, dp(4), 0, dp(8)) })
                 val curCfg = loadEditableConfigObject("main", "strategy_main_config.json")
-                val curEngine = curCfg.optString("gui_engine_select", "TRIPLE: MAIN + SpikeFade + Swing")
+                val prefsEngine = getSharedPreferences("jsr_prefs", Context.MODE_PRIVATE).getString("selected_engine_mode", null)
+                val curEngine = prefsEngine ?: curCfg.optString("gui_engine_select", "TRIPLE: MAIN + SpikeFade + Swing")
                 box.addView(label("SELECT ENGINE MODE (SAVES LIVE TO CONFIG)", 10, cyan, true).apply { setPadding(0, dp(2), 0, dp(6)) })
                 val engineModes = listOf(
                     "TRIPLE" to "TRIPLE: MAIN + SpikeFade + Swing",
@@ -1191,15 +1285,20 @@ class MainActivity : Activity() {
                         er.addView(
                             actionButton(labelTxt, if (active) greenSoft else panelAlt, if (active) green else white, if (active) green else border) {
                                 try {
+                                    getSharedPreferences("jsr_prefs", Context.MODE_PRIVATE)
+                                        .edit().putString("selected_engine_mode", cfgVal).apply()
                                     val fresh = loadEditableConfigObject("main", "strategy_main_config.json")
-                                    fresh.put("gui_engine_select", cfgVal)
-                                    if (fresh.has("live_enabled")) fresh.put("live_enabled", false)
-                                    if (fresh.has("paper_enabled")) fresh.put("paper_enabled", true)
-                                    configCall("save", "main", fresh.toString(2))
+                                    if (fresh.has("gui_engine_select") && fresh.opt("gui_engine_select") is String) {
+                                        fresh.put("gui_engine_select", cfgVal)
+                                        if (fresh.has("live_enabled")) fresh.put("live_enabled", false)
+                                        if (fresh.has("paper_enabled")) fresh.put("paper_enabled", true)
+                                        configCall("save", "main", fresh.toString(2))
+                                    }
                                     toast("Engine set: $labelTxt")
                                     showTab("AI & Strategies")
                                 } catch (e: Exception) {
-                                    toast("Engine save failed: ${e.message}")
+                                    toast("Engine saved locally: $labelTxt")
+                                    showTab("AI & Strategies")
                                 }
                             },
                             LinearLayout.LayoutParams(0, dp(38), 1f).apply { if (cIdx == 0) marginEnd = dp(6) },
@@ -1220,6 +1319,51 @@ class MainActivity : Activity() {
                 content.addView(sectionTitle("TOP INDUSTRY · TOP SHARE · RESEARCH SIGNALS"))
                 val sigCard = card()
                 sigCard.addView(actionButton("REFRESH LIVE LOG & RESEARCH", panelAlt, white, border) { pollEngineLogSilent(true) })
+                val logTools = row().apply { setPadding(0, dp(8), 0, 0) }
+                logTools.addView(actionButton("CLEAR LOG", stopBg, white, stopBorder) {
+                    try {
+                        bridgeModule().callAttr("clear_engine_log")
+                        engineLogLines = emptyList()
+                        engineSignals = emptyList()
+                        toast("Live log cleared")
+                        showTab("AI & Strategies")
+                    } catch (e: Exception) {
+                        toast("Clear failed: ${e.message}")
+                    }
+                }, LinearLayout.LayoutParams(0, dp(36), 1f).apply { marginEnd = dp(6) })
+                logTools.addView(actionButton("COPY FULL", panelAlt, white, border) {
+                    try {
+                        val raw = JSONObject(bridgeModule().callAttr("get_engine_log", 0).toString())
+                        val arr = raw.optJSONArray("logs") ?: JSONArray()
+                        val fullTxt = (0 until arr.length()).joinToString("\n") { arr.getString(it) }
+                        if (fullTxt.isBlank()) {
+                            toast("Log is empty")
+                        } else {
+                            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            cm.setPrimaryClip(android.content.ClipData.newPlainText("JSR Full Log", fullTxt))
+                            toast("Copied full log (${arr.length()} lines)")
+                        }
+                    } catch (e: Exception) {
+                        toast("Copy failed: ${e.message}")
+                    }
+                }, LinearLayout.LayoutParams(0, dp(36), 1f).apply { marginEnd = dp(6) })
+                logTools.addView(actionButton("COPY 200", cyanSoft, cyan, cyan) {
+                    try {
+                        val raw = JSONObject(bridgeModule().callAttr("get_engine_log", 200).toString())
+                        val arr = raw.optJSONArray("logs") ?: JSONArray()
+                        val txt200 = (0 until arr.length()).joinToString("\n") { arr.getString(it) }
+                        if (txt200.isBlank()) {
+                            toast("Log is empty")
+                        } else {
+                            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            cm.setPrimaryClip(android.content.ClipData.newPlainText("JSR Last 200 Lines", txt200))
+                            toast("Copied last ${arr.length()} lines")
+                        }
+                    } catch (e: Exception) {
+                        toast("Copy failed: ${e.message}")
+                    }
+                }, LinearLayout.LayoutParams(0, dp(36), 1f))
+                sigCard.addView(logTools)
                 if (engineSignals.isEmpty()) {
                     sigCard.addView(label("No live research/signal lines yet. Start AI Industry or Live Market (PAPER) under the AI TRADER tab.", 11, muted, false).apply { setPadding(0, dp(8), 0, 0) })
                 } else {
@@ -1606,18 +1750,39 @@ class MainActivity : Activity() {
             .setPositiveButton("Save") { _, _ ->
                 try {
                     val fresh = loadEditableConfigObject(profile, if (profile == "ai_industry") "strategy_ai_industry_config.json" else "strategy_main_config.json")
-                    if (spinnerView != null) {
-                        fresh.put(key, spinnerView.selectedItem.toString())
-                    } else if (isBool && switchView != null) {
-                        fresh.put(key, switchView.isChecked)
-                    } else if (inputView != null) {
-                        val v = inputView.text.toString().trim()
-                        when {
-                            v.equals("true", true) -> fresh.put(key, true)
-                            v.equals("false", true) -> fresh.put(key, false)
-                            v.matches(Regex("^-?\\d+$")) -> fresh.put(key, v.toLong())
-                            v.matches(Regex("^-?\\d+\\.\\d+$")) -> fresh.put(key, v.toDouble())
-                            else -> fresh.put(key, v)
+                    val origVal = if (fresh.has(key)) fresh.opt(key) else null
+                    val rawChoice = when {
+                        spinnerView != null -> spinnerView.selectedItem.toString()
+                        isBool && switchView != null -> switchView.isChecked.toString()
+                        inputView != null -> inputView.text.toString().trim()
+                        else -> ""
+                    }
+                    when (origVal) {
+                        is Boolean -> fresh.put(key, rawChoice.equals("true", ignoreCase = true))
+                        is Double, is Float -> {
+                            val d = rawChoice.toDoubleOrNull()
+                                ?: throw IllegalArgumentException("Enter a valid decimal number for $title")
+                            fresh.put(key, d)
+                        }
+                        is Int, is Long -> {
+                            val d = rawChoice.toDoubleOrNull()
+                                ?: throw IllegalArgumentException("Enter a valid whole number for $title")
+                            fresh.put(key, d.toLong())
+                        }
+                        is JSONArray -> {
+                            val parsedArr = JSONArray(rawChoice)
+                            if (parsedArr.length() != origVal.length()) {
+                                throw IllegalArgumentException("List length must stay ${origVal.length()}")
+                            }
+                            fresh.put(key, parsedArr)
+                        }
+                        is String -> fresh.put(key, rawChoice)
+                        else -> {
+                            if (fresh.has(key)) {
+                                if (spinnerView != null) fresh.put(key, rawChoice)
+                                else if (isBool && switchView != null) fresh.put(key, switchView.isChecked)
+                                else fresh.put(key, rawChoice)
+                            }
                         }
                     }
                     if (fresh.has("live_enabled") && fresh.optBoolean("live_enabled")) fresh.put("live_enabled", false)

@@ -49,7 +49,7 @@ _MUTABLE_REL_PATHS = (
 )
 _WORKER = None
 _CANCEL_EVENT = threading.Event()
-_ENGINE_LOG_LINES: collections.deque[str] = collections.deque(maxlen=300)
+_ENGINE_LOG_LINES: collections.deque[str] = collections.deque(maxlen=500)
 _RESEARCH_SIGNALS: collections.deque[str] = collections.deque(maxlen=60)
 _SIGNAL_RE = re.compile(
     r"(top\s*industry|top\s*share|shortlist|research|final\s*(long|short)|buy\s*signal|sell\s*signal|paper\s*(buy|sell|entry|exit|trade)|entry|exit|spikefade|swing)",
@@ -262,14 +262,27 @@ def stop_engine_task() -> str:
         return json.dumps(dict(_STATE), ensure_ascii=False)
 
 
-def get_engine_log() -> str:
+def get_engine_log(max_lines: int = 200) -> str:
     with _LOCK:
+        all_logs = list(_ENGINE_LOG_LINES)
+        if max_lines and max_lines > 0:
+            out_logs = all_logs[-int(max_lines):]
+        else:
+            out_logs = all_logs
         return json.dumps({
             "state": dict(_STATE),
-            "logs": list(_ENGINE_LOG_LINES)[-80:],
-            "signals": list(_RESEARCH_SIGNALS)[-30:],
+            "total_lines": len(all_logs),
+            "logs": out_logs,
+            "signals": list(_RESEARCH_SIGNALS)[-50:],
             "live_locked": True,
         }, ensure_ascii=False)
+
+
+def clear_engine_log() -> str:
+    with _LOCK:
+        _ENGINE_LOG_LINES.clear()
+        _RESEARCH_SIGNALS.clear()
+        return json.dumps({"ok": True, "total_lines": 0, "logs": [], "signals": []}, ensure_ascii=False)
 
 
 def _redirect_engine_paths(mod, runtime_dir: Path) -> None:
@@ -512,10 +525,15 @@ def fetch_nse_live_universe(index_name: str = "NIFTY 50") -> str:
         idx = "NIFTY 50"
 
     headers = {
-        "User-Agent": "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36",
-        "Accept": "application/json,text/plain,*/*",
-        "Accept-Language": "en-IN,en;q=0.9",
-        "Referer": "https://www.nseindia.com/",
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
+        "Accept": "application/json, text/plain, */*",
+        "Accept-Language": "en-IN,en-US;q=0.9,en;q=0.8",
+        "Accept-Encoding": "identity",
+        "Referer": "https://www.nseindia.com/market-data/live-equity-market",
+        "Sec-Fetch-Dest": "empty",
+        "Sec-Fetch-Mode": "cors",
+        "Sec-Fetch-Site": "same-origin",
+        "Connection": "keep-alive",
     }
     try:
         jar = http.cookiejar.CookieJar()
@@ -965,10 +983,15 @@ def fetch_nse_live_indices() -> str:
         "NIFTY NEXT 50": "NEXT 50",
     }
     headers = {
-        "User-Agent": "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36",
-        "Accept": "application/json,text/plain,*/*",
-        "Accept-Language": "en-IN,en;q=0.9",
-        "Referer": "https://www.nseindia.com/",
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
+        "Accept": "application/json, text/plain, */*",
+        "Accept-Language": "en-IN,en-US;q=0.9,en;q=0.8",
+        "Accept-Encoding": "identity",
+        "Referer": "https://www.nseindia.com/market-data/live-equity-market",
+        "Sec-Fetch-Dest": "empty",
+        "Sec-Fetch-Mode": "cors",
+        "Sec-Fetch-Site": "same-origin",
+        "Connection": "keep-alive",
     }
     try:
         jar = http.cookiejar.CookieJar()
