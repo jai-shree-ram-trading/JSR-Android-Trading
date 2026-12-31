@@ -205,6 +205,7 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlarmManager
 import android.app.AlertDialog
+import android.app.DatePickerDialog
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
@@ -813,6 +814,93 @@ class MainActivity : Activity() {
         )
     }
 
+    private fun buildLaptopActiveSummaryCard(showReloginBtn: Boolean = true): LinearLayout {
+        val cfg = loadEditableConfigObject("main", "strategy_main_config.json")
+        val loggedIn = hasTodayBreezeSession()
+        val engineSuite = cfg.optString("gui_engine_select",
+            getSharedPreferences("jsr_prefs", Context.MODE_PRIVATE)
+                .getString("selected_engine_mode", "TRIPLE: MAIN + SpikeFade + Swing")
+                ?: "TRIPLE: MAIN + SpikeFade + Swing")
+        val intraPlan = cfg.optString("broker_plan", "—").ifBlank { "—" }
+        val cncPlan = cfg.optString("gui_cnc_plan", "—").ifBlank { "—" }
+        val intraCap = cfg.opt("starting_capital")?.toString()?.ifBlank { "—" } ?: "—"
+        val swingCap = cfg.opt("delivery_capital")?.toString()?.ifBlank { "—" } ?: "—"
+        val maxLoss = cfg.opt("max_daily_loss")?.toString()?.ifBlank { "—" } ?: "—"
+        val sqTime = cfg.optString("squareoff_time", "—").ifBlank { "—" }
+        val slipRt = cfg.opt("intraday_slippage_rt_pct")?.toString()?.ifBlank { "—" } ?: "—"
+        val ovCount = getSharedPreferences("jsr_overrides_main", Context.MODE_PRIVATE).all.size
+
+        val c = card()
+        val hdr = row()
+        hdr.addView(label("ACTIVE SUMMARY (LAPTOP VIEW)", 11, Color.rgb(251, 191, 36), true), weightParams())
+        hdr.addView(label("PAPER ON · LIVE LOCKED", 9, green, true))
+        c.addView(hdr)
+
+        val loginLine = if (loggedIn) {
+            "BREEZE LOGIN: ACTIVE (${todayIst()} IST)"
+        } else {
+            "BREEZE LOGIN: EXPIRED / REQUIRED (${todayIst()} IST)"
+        }
+        c.addView(label(loginLine, 12, if (loggedIn) green else Color.rgb(239, 68, 68), true).apply {
+            setPadding(0, dp(6), 0, dp(6))
+        })
+
+        // Compact 2-column grid of active conditions (same laptop rules)
+        val pairs = listOf(
+            "ENGINE" to engineSuite.take(24),
+            "INTRADAY PLAN" to intraPlan.take(22),
+            "DELIVERY PLAN" to cncPlan.take(22),
+            "INTRA CAPITAL" to intraCap,
+            "SWING CAPITAL" to swingCap,
+            "MAX DAILY LOSS" to maxLoss,
+            "SQUAREOFF TIME" to sqTime,
+            "SLIPPAGE RT %" to slipRt,
+        )
+        var i = 0
+        while (i < pairs.size) {
+            val line = row().apply {
+                if (i > 0) layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) }
+            }
+            for (offset in 0..1) {
+                if (offset == 1) line.addView(spaceW(6))
+                if (i + offset < pairs.size) {
+                    val (k, v) = pairs[i + offset]
+                    val tile = LinearLayout(this).apply {
+                        orientation = LinearLayout.VERTICAL
+                        background = rounded(panelAlt, 8, border, 1)
+                        setPadding(dp(10), dp(7), dp(10), dp(7))
+                        addView(label(k, 9, muted, true))
+                        addView(label(v, 11, white, true).apply { setPadding(0, dp(2), 0, 0) })
+                    }
+                    line.addView(tile, weightParams())
+                } else {
+                    line.addView(View(this), weightParams())
+                }
+            }
+            c.addView(line)
+            i += 2
+        }
+
+        val noteText = if (ovCount > 0) {
+            "Original laptop BreezeTrading.py locked. ($ovCount UI override(s) in jsr_overrides_main; strict JSON values apply directly to Python engine.)"
+        } else {
+            "Original laptop BreezeTrading.py + strategy_main_config.json active & identical for PAPER and 1-Month Historical Replay."
+        }
+        c.addView(label(noteText, 10, muted, false).apply { setPadding(0, dp(8), 0, 0) })
+
+        if (showReloginBtn) {
+            val btnRow = row().apply { setPadding(0, dp(8), 0, 0) }
+            btnRow.addView(actionButton(if (loggedIn) "RE-LOGIN (OTP)" else "LOGIN NOW (OTP)", cyan, bg) {
+                buildLoginGateShell()
+            }, LinearLayout.LayoutParams(0, dp(38), 1f).apply { marginEnd = dp(6) })
+            btnRow.addView(actionButton("EDIT RULES", panelAlt, white, border) {
+                showTab("AI & Strategies")
+            }, LinearLayout.LayoutParams(0, dp(38), 1f))
+            c.addView(btnRow)
+        }
+        return c
+    }
+
     private fun renderDashboard() {
         val gateCard = if (hasTodayBreezeSession()) card(greenSoft, green) else card(amberSoft, amber)
         if (hasTodayBreezeSession()) {
@@ -828,6 +916,7 @@ class MainActivity : Activity() {
             gateCard.addView(actionButton("OPEN DAILY BREEZE LOGIN", cyan, bg) { buildLoginGateShell() })
         }
         content.addView(gateCard)
+        content.addView(buildLaptopActiveSummaryCard(true))
 
         val statusCard = card()
         val head = row()
@@ -2342,31 +2431,140 @@ class MainActivity : Activity() {
         if (rbSubTab == "BACKTEST") renderHistoricalBacktest() else renderHistoricalReplay()
     }
 
+    private fun openDatePicker(target: EditText) {
+        val cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Kolkata"))
+        val cur = target.text.toString().trim()
+        val m = Regex("^(\\d{4})-(\\d{2})-(\\d{2})$").find(cur)
+        if (m != null) {
+            cal.set(Calendar.YEAR, m.groupValues[1].toInt())
+            cal.set(Calendar.MONTH, (m.groupValues[2].toInt() - 1).coerceIn(0, 11))
+            cal.set(Calendar.DAY_OF_MONTH, m.groupValues[3].toInt().coerceIn(1, 31))
+        }
+        DatePickerDialog(
+            this,
+            { _, y, mo, d ->
+                target.setText(String.format(Locale.US, "%04d-%02d-%02d", y, mo + 1, d))
+            },
+            cal.get(Calendar.YEAR),
+            cal.get(Calendar.MONTH),
+            cal.get(Calendar.DAY_OF_MONTH),
+        ).show()
+    }
+
+    private fun isoDaysAgoIst(daysAgo: Int): String {
+        val cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Kolkata"))
+        cal.add(Calendar.DAY_OF_YEAR, -daysAgo)
+        val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        fmt.timeZone = TimeZone.getTimeZone("Asia/Kolkata")
+        return fmt.format(cal.time)
+    }
+
     private fun renderHistoricalReplay() {
+        content.addView(buildLaptopActiveSummaryCard(false))
         val box = card()
-        box.addView(label("HISTORICAL REPLAY", 16, white, true))
-        box.addView(label("Runs original BreezeTrading.py --live-shadow-historical with zero broker orders.", 11, muted, false).apply {
-            setPadding(0, dp(5), 0, dp(10))
+        box.addView(label("HISTORICAL REPLAY (DIRECT BREEZE)", 16, white, true))
+        box.addView(label("Runs original BreezeTrading.py --live-shadow-historical on real ICICI Breeze candles with your exact PAPER rules. Zero real orders.", 11, muted, false).apply {
+            setPadding(0, dp(5), 0, dp(8))
         })
-        val start = styledInput("Start date YYYY-MM-DD", "2025-01-01", InputType.TYPE_CLASS_TEXT, "replay_start")
-        val end = styledInput("End date YYYY-MM-DD", "2025-01-31", InputType.TYPE_CLASS_TEXT, "replay_end")
+
+        val defaultStart = isoDaysAgoIst(30)
+        val defaultEnd = isoDaysAgoIst(0)
+        val start = styledInput("Start date YYYY-MM-DD", defaultStart, InputType.TYPE_CLASS_TEXT, "replay_start")
+        val end = styledInput("End date YYYY-MM-DD", defaultEnd, InputType.TYPE_CLASS_TEXT, "replay_end")
+
+        // Quick Range Presets
+        box.addView(label("QUICK RANGE", 10, Color.rgb(251, 191, 36), true).apply { setPadding(0, dp(2), 0, dp(5)) })
+        val presetRow = row().apply { setPadding(0, 0, 0, dp(10)) }
+        listOf("5 DAYS" to 5, "15 DAYS" to 15, "1 MONTH" to 30).forEachIndexed { idx, (lbl, days) ->
+            presetRow.addView(
+                actionButton(lbl, panelAlt, white, border) {
+                    start.setText(isoDaysAgoIst(days))
+                    end.setText(isoDaysAgoIst(0))
+                    toast("Selected last $lbl (${start.text} → ${end.text})")
+                },
+                LinearLayout.LayoutParams(0, dp(38), 1f).apply { if (idx < 2) marginEnd = dp(6) },
+            )
+        }
+        box.addView(presetRow)
+
+        // Start Date with Calendar Picker
+        box.addView(label("START DATE (YYYY-MM-DD OR DD-MM-YYYY)", 10, cyan, true).apply { setPadding(0, dp(2), 0, dp(4)) })
+        val startRow = row()
+        startRow.addView(start, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(6) })
+        startRow.addView(actionButton("📅", panelAlt, white, cyan) { openDatePicker(start) }, LinearLayout.LayoutParams(dp(48), dp(46)))
+        box.addView(startRow)
+
+        // End Date with Calendar Picker
+        box.addView(label("END DATE (YYYY-MM-DD OR DD-MM-YYYY)", 10, cyan, true).apply { setPadding(0, dp(10), 0, dp(4)) })
+        val endRow = row()
+        endRow.addView(end, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(6) })
+        endRow.addView(actionButton("📅", panelAlt, white, cyan) { openDatePicker(end) }, LinearLayout.LayoutParams(dp(48), dp(46)))
+        box.addView(endRow)
+
         val universes = arrayOf("NSE50", "NSE100", "NSE200", "NSE500", "NSE_ALL_EQ")
         val intervals = arrayOf("1minute", "1second", "full", "hybrid")
-        val univSpinner = Spinner(this).apply {
-            styleDarkSpinner(this, universes.toList(), 0)
-        }
-        val intSpinner = Spinner(this).apply {
-            styleDarkSpinner(this, intervals.toList(), 0)
-        }
-        box.addView(label("START DATE", 10, cyan, true).apply { setPadding(0, dp(4), 0, dp(4)) })
-        box.addView(start)
-        box.addView(label("END DATE", 10, cyan, true).apply { setPadding(0, dp(10), 0, dp(4)) })
-        box.addView(end)
-        box.addView(label("UNIVERSE", 10, cyan, true).apply { setPadding(0, dp(10), 0, dp(4)) })
+        val univSpinner = Spinner(this).apply { styleDarkSpinner(this, universes.toList(), 0) }
+        val intSpinner = Spinner(this).apply { styleDarkSpinner(this, intervals.toList(), 0) }
+
+        box.addView(label("UNIVERSE (RECOMMENDED FOR 1 MONTH: NSE50)", 10, cyan, true).apply { setPadding(0, dp(10), 0, dp(4)) })
         box.addView(univSpinner)
-        box.addView(label("INTERVAL", 10, cyan, true).apply { setPadding(0, dp(10), 0, dp(4)) })
+        box.addView(label("INTERVAL (RECOMMENDED FOR 1 MONTH: 1minute)", 10, cyan, true).apply { setPadding(0, dp(10), 0, dp(4)) })
         box.addView(intSpinner)
-        box.addView(actionButton("START HISTORICAL REPLAY", cyan, bg) {
+
+        box.addView(label("Tip: For a 1-month mobile Breeze replay, keep NSE50 + 1minute, phone charging, and Battery = Unrestricted.", 10, muted, false).apply {
+            setPadding(0, dp(8), 0, dp(6))
+        })
+
+        // Live Result & Log Card inside Replay tab
+        val resCard = card()
+        val statusLbl = label("STATUS: Checking…", 12, Color.rgb(251, 191, 36), true)
+        val logTv = TextView(this).apply {
+            textSize = 11f
+            setTextColor(white)
+            typeface = Typeface.MONOSPACE
+            background = rounded(Color.rgb(18, 10, 5), 10, border, 1)
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            setTextIsSelectable(true)
+            text = "No replay log yet. Tap START HISTORICAL REPLAY above."
+        }
+
+        fun refreshReplayCard() {
+            try {
+                val stRaw = bridgeModule().callAttr("get_status").toString()
+                val st = if (stRaw.trim().startsWith("{")) JSONObject(stRaw) else JSONObject()
+                val statusStr = st.optString("status", "IDLE").uppercase(Locale.US)
+                val modeStr = st.optString("mode", "")
+                val errStr = st.optString("error", "")
+                val statusCol = when (statusStr) {
+                    "RUNNING" -> green
+                    "COMPLETED", "FINISHED" -> Color.rgb(251, 191, 36)
+                    "FAILED", "ERROR" -> Color.rgb(239, 68, 68)
+                    "STOPPED" -> cyan
+                    else -> muted
+                }
+                statusLbl.setTextColor(statusCol)
+                statusLbl.text = buildString {
+                    append("STATUS: ").append(statusStr)
+                    if (modeStr.isNotBlank()) append("  ·  ").append(modeStr)
+                    if (errStr.isNotBlank()) append("\nERR: ").append(errStr.take(120))
+                }
+                val logRaw = JSONObject(bridgeModule().callAttr("get_engine_log", 60).toString())
+                val arr = logRaw.optJSONArray("logs") ?: JSONArray()
+                val totalLines = logRaw.optInt("total_lines", arr.length())
+                if (arr.length() > 0) {
+                    val lines = (0 until arr.length()).joinToString("\n") { arr.getString(it) }
+                    logTv.text = "[$totalLines lines buffered — showing latest ${arr.length()}]\n\n$lines"
+                } else {
+                    logTv.text = "Waiting for replay output… (Status: $statusStr)"
+                }
+            } catch (e: Exception) {
+                statusLbl.setTextColor(muted)
+                statusLbl.text = "STATUS: ${e.message ?: "Bridge unavailable"}"
+            }
+        }
+
+        val btnRow = row().apply { setPadding(0, dp(6), 0, 0) }
+        btnRow.addView(actionButton("START REPLAY", cyan, bg) {
             try {
                 val res = bridgeMessage(
                     "replay",
@@ -2375,12 +2573,56 @@ class MainActivity : Activity() {
                     univSpinner.selectedItem.toString(),
                     intSpinner.selectedItem.toString(),
                 )
-                showBridgeResult("Historical Replay", res)
+                showBridgeResult("Historical Replay Started", res)
+                refreshReplayCard()
             } catch (e: Exception) {
-                showBridgeResult("Replay start rejected", e.message ?: "Use YYYY-MM-DD dates.")
+                showBridgeResult("Replay start rejected", e.message ?: "Use YYYY-MM-DD or DD-MM-YYYY dates.")
+                refreshReplayCard()
             }
-        })
+        }, LinearLayout.LayoutParams(0, dp(46), 1f).apply { marginEnd = dp(8) })
+        btnRow.addView(actionButton("STOP REPLAY", stopBg, white, stopBorder) {
+            try {
+                val stopRes = bridgeModule().callAttr("stop_engine_task").toString()
+                toast("Stop requested")
+                showBridgeResult("Replay Stopped", stopRes)
+                refreshReplayCard()
+            } catch (e: Exception) {
+                toast("Stop failed: ${e.message}")
+            }
+        }, LinearLayout.LayoutParams(0, dp(46), 1f))
+        box.addView(btnRow)
         content.addView(box)
+
+        resCard.addView(label("LIVE REPLAY STATUS & OUTPUT", 14, white, true))
+        resCard.addView(statusLbl.apply { setPadding(0, dp(6), 0, dp(8)) })
+        val resTools = row().apply { setPadding(0, 0, 0, dp(8)) }
+        resTools.addView(actionButton("REFRESH", panelAlt, white, border) { refreshReplayCard() },
+            LinearLayout.LayoutParams(0, dp(38), 1f).apply { marginEnd = dp(6) })
+        resTools.addView(actionButton("COPY FULL", cyanSoft, cyan, cyan) {
+            try {
+                val raw = JSONObject(bridgeModule().callAttr("get_engine_log", 0).toString())
+                val arr = raw.optJSONArray("logs") ?: JSONArray()
+                val full = (0 until arr.length()).joinToString("\n") { arr.getString(it) }
+                if (full.isBlank()) toast("No log lines yet")
+                else {
+                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("JSR Replay Log", full))
+                    toast("Copied ${arr.length()} log lines")
+                }
+            } catch (e: Exception) { toast("Copy failed: ${e.message}") }
+        }, LinearLayout.LayoutParams(0, dp(38), 1f).apply { marginEnd = dp(6) })
+        resTools.addView(actionButton("CLEAR LOG", stopBg, white, stopBorder) {
+            try {
+                bridgeModule().callAttr("clear_engine_log")
+                refreshReplayCard()
+                toast("Log cleared")
+            } catch (e: Exception) { toast("Clear failed: ${e.message}") }
+        }, LinearLayout.LayoutParams(0, dp(38), 1f))
+        resCard.addView(resTools)
+        resCard.addView(logTv)
+        content.addView(resCard)
+
+        refreshReplayCard()
     }
 
     private fun renderHistoricalBacktest() {

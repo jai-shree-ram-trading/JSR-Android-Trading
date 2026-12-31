@@ -320,8 +320,20 @@ def _seed_mutable_files(target_dir: Path) -> None:
 
 
 def _iso_day(value: str) -> str:
-    parsed = date.fromisoformat(str(value).strip())
-    return parsed.isoformat()
+    raw = str(value).strip()
+    if not raw:
+        raise ValueError("Date cannot be empty. Use YYYY-MM-DD (e.g. 2026-12-01).")
+    # Normalize unicode dashes and slashes
+    norm = raw.replace("\u2013", "-").replace("\u2014", "-").replace("/", "-").replace(".", "-")
+    parts = [p.strip() for p in norm.split("-") if p.strip()]
+    if len(parts) == 3:
+        if len(parts[0]) == 4:
+            y, m, d = int(parts[0]), int(parts[1]), int(parts[2])
+            return date(y, m, d).isoformat()
+        if len(parts[2]) == 4:
+            d, m, y = int(parts[0]), int(parts[1]), int(parts[2])
+            return date(y, m, d).isoformat()
+    return date.fromisoformat(norm).isoformat()
 
 
 def _engine_import_spec():
