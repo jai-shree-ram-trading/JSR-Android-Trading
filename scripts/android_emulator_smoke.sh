@@ -300,6 +300,28 @@ for index, (tab, marker) in enumerate(screens, 1):
     print(f"PASS: {tab} screen opened; marker verified: {marker}")
 
 print("PASS: all ten JSR screens navigated and individually captured.")
+
+# Exercise the packaged Chaquopy bridge on-device without starting any engine
+# worker or using credentials: this is a read-only status call.
+bridge_status_button = find_text("ENGINE BRIDGE STATUS", width, height)
+if not bridge_status_button:
+    raise SystemExit("FAIL: Settings screen is missing ENGINE BRIDGE STATUS action")
+adb("shell", "input", "tap", str(bridge_status_button[0]), str(bridge_status_button[1]))
+bridge_status_xml = ""
+for attempt in range(12):
+    time.sleep(0.5)
+    dump()
+    bridge_status_xml = html.unescape(Path("evidence/current-window.xml").read_text(errors="ignore"))
+    if "live_execution_locked" in bridge_status_xml or "Original engine bridge status" in bridge_status_xml:
+        break
+if "Original engine bridge status" not in bridge_status_xml:
+    raise SystemExit("FAIL: Android could not invoke/display the packaged Python engine bridge status")
+if '"engine_present": true' not in bridge_status_xml and '"engine_present":true' not in bridge_status_xml:
+    raise SystemExit("FAIL: packaged original Python engine was not detected by Android bridge")
+if '"live_execution_locked": true' not in bridge_status_xml and '"live_execution_locked":true' not in bridge_status_xml:
+    raise SystemExit("FAIL: Android bridge did not confirm LIVE execution remains locked")
+Path("evidence/jsr-engine-bridge-status.xml").write_text(bridge_status_xml, encoding="utf-8")
+print("PASS: Android Chaquopy bridge loaded; original engine detected; LIVE lock confirmed.")
 PY
 
 echo "PASS: APK installed and JSR MainActivity resumed; UI smoke-test branch completed. Authenticated screen coverage is reported separately above and is not implied by this line."
