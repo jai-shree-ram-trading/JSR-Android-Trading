@@ -5,6 +5,7 @@ The engine remains authoritative; this adapter only invokes its existing CLI ent
 """
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import shutil
@@ -149,6 +150,21 @@ def _iso_day(value: str) -> str:
     return parsed.isoformat()
 
 
+def _engine_import_spec():
+    """Find the original engine whether stored as a file or inside Chaquopy app.imy."""
+    engine_dir = str(_ENGINE_DIR)
+    if engine_dir not in sys.path:
+        sys.path.insert(0, engine_dir)
+    try:
+        return importlib.util.find_spec("BreezeTrading")
+    except (ImportError, ValueError):
+        return None
+
+
+def _engine_is_available() -> bool:
+    return _ENGINE_FILE.is_file() or _engine_import_spec() is not None
+
+
 def _has_blocked_live_args(args: list[str]) -> bool:
     for idx, token in enumerate(args):
         if token in _BLOCKED_LIVE_ARGS:
@@ -169,8 +185,8 @@ def _run_allowlisted(mode: str, args: list[str]) -> str:
     with _LOCK:
         if _WORKER is not None and _WORKER.is_alive():
             raise RuntimeError("Another JSR engine task is already running.")
-        if not _ENGINE_FILE.is_file():
-            raise RuntimeError("Original BreezeTrading.py is missing from the packaged engine.")
+        if not _engine_is_available():
+            raise RuntimeError("Original BreezeTrading module is missing from the packaged engine.")
         runtime_dir = _RUNTIME_DATA_DIR
         credentials_snapshot = dict(_RUNTIME_CREDENTIALS)
         _STATE.update(
@@ -201,7 +217,8 @@ def _run_allowlisted(mode: str, args: list[str]) -> str:
                 import BreezeTrading
                 if runtime_dir is not None:
                     _redirect_engine_paths(BreezeTrading, runtime_dir)
-                sys.argv = [str(_ENGINE_FILE)] + list(args)
+                engine_entry = getattr(BreezeTrading, "__file__", None) or str(_ENGINE_FILE)
+                sys.argv = [str(engine_entry)] + list(args)
                 with _LOCK:
                     _STATE.update(status="RUNNING", message="Original JSR engine is running")
                 BreezeTrading.main()
@@ -276,7 +293,7 @@ def get_engine_summary() -> str:
     # The build-time original_engine_gate separately verifies the source-level
     # LIVE_EXECUTION_CERTIFIED = False invariant. At runtime, the Android bridge
     # exposes only allowlisted PAPER/HISTORICAL entry points and blocks LIVE args.
-    engine_present = _ENGINE_FILE.is_file()
+    engine_present = _engine_is_available()
     live_locked = engine_present and True
     with _LOCK:
         state_copy = dict(_STATE)
