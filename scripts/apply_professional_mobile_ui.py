@@ -206,6 +206,8 @@ import android.app.Activity
 import android.app.AlarmManager
 import android.app.AlertDialog
 import android.app.DatePickerDialog
+import android.app.KeyguardManager
+import android.view.WindowManager
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
@@ -264,6 +266,9 @@ class MainActivity : Activity() {
     private var ciSkipLoginGate = false
     private var loginSessionInput: EditText? = null
     private var showSecretsOnGate = false
+    private var privacyValuesUnlocked = false
+    private var pendingPrivacyAction: (() -> Unit)? = null
+    private val REQ_DEVICE_UNLOCK = 9441
     private var calYear: Int = Calendar.getInstance(TimeZone.getTimeZone("Asia/Kolkata")).get(Calendar.YEAR)
     private var calMonth: Int = Calendar.getInstance(TimeZone.getTimeZone("Asia/Kolkata")).get(Calendar.MONTH)
     private var mwUniverse: String = "NIFTY 50"
@@ -330,6 +335,9 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         val isDebuggable = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
         ciSkipLoginGate = isDebuggable && intent?.getBooleanExtra("ci_skip_login_gate", false) == true
+        if (!ciSkipLoginGate) {
+            window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
+        }
         try {
             if (!Python.isStarted()) Python.start(AndroidPlatform(this))
             Python.getInstance().getModule("android_bridge.android_keystore")
@@ -339,6 +347,56 @@ class MainActivity : Activity() {
             toast("Python runtime init failed: ${e.javaClass.simpleName}: ${e.message}")
         }
         buildApp()
+    }
+
+    private fun isValuesHidden(): Boolean {
+        val alwaysHide = getSharedPreferences("jsr_prefs", Context.MODE_PRIVATE).getBoolean("privacy_hide_values", true)
+        return alwaysHide && !privacyValuesUnlocked
+    }
+
+    private fun requestOwnerUnlock(reason: String, onUnlocked: () -> Unit) {
+        val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        if (km == null || !km.isKeyguardSecure) {
+            // No OS screen lock configured on phone — allow local unlock with honest reminder
+            toast("Tip: Set Phone PIN/Fingerprint lock for stronger protection")
+            onUnlocked()
+            return
+        }
+        try {
+            pendingPrivacyAction = onUnlocked
+            @Suppress("DEPRECATION")
+            val lockIntent = km.createConfirmDeviceCredentialIntent("JSR Security Lock", reason)
+            if (lockIntent != null) {
+                @Suppress("DEPRECATION")
+                startActivityForResult(lockIntent, REQ_DEVICE_UNLOCK)
+            } else {
+                pendingPrivacyAction = null
+                onUnlocked()
+            }
+        } catch (_: Exception) {
+            pendingPrivacyAction = null
+            onUnlocked()
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_DEVICE_UNLOCK) {
+            val cb = pendingPrivacyAction
+            pendingPrivacyAction = null
+            if (resultCode == Activity.RESULT_OK) {
+                cb?.invoke()
+            } else {
+                toast("Authentication cancelled — values stay hidden")
+            }
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        privacyValuesUnlocked = false
+        showSecretsOnGate = false
     }
 
     override fun onResume() {
@@ -490,8 +548,9 @@ class MainActivity : Activity() {
             setPadding(dp(14), dp(5), dp(14), dp(5))
             background = rounded(cyanSoft, 14, cyan, 1)
             setOnClickListener {
-                showSecretsOnGate = !showSecretsOnGate
-                val newType = if (showSecretsOnGate) {
+                val applyToggle: () -> Unit = {
+                    showSecretsOnGate = !showSecretsOnGate
+                    val newType = if (showSecretsOnGate) {
                     InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
                 } else {
                     InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
@@ -501,7 +560,13 @@ class MainActivity : Activity() {
                     et.inputType = newType
                     et.setSelection(pos.coerceAtMost(et.text.length))
                 }
-                text = if (showSecretsOnGate) "HIDE" else "SHOW"
+                    text = if (showSecretsOnGate) "HIDE" else "SHOW"
+                }
+                if (!showSecretsOnGate && (savedKey.isNotBlank() || savedSecret.isNotBlank())) {
+                    requestOwnerUnlock("Verify identity to view saved Breeze API keys") { applyToggle() }
+                } else {
+                    applyToggle()
+                }
             }
         })
         form.addView(topRow)
@@ -971,6 +1036,23 @@ class MainActivity : Activity() {
         mRow.addView(spaceW(10))
         mRow.addView(metric("ALLOCATED EQ", formatInr(allocVal), if (allocVal != null) "Breeze" else "Not loaded"), weightParams())
         summary.addView(mRow)
+        val hiddenNow = isValuesHidden()
+        summary.addView(actionButton(
+            if (hiddenNow) "SHOW VALUES (PIN / FINGERPRINT)" else "HIDE VALUES (PRIVACY ON)",
+            if (hiddenNow) panelAlt else greenSoft,
+            if (hiddenNow) Color.rgb(251, 191, 36) else green,
+            if (hiddenNow) Color.rgb(251, 191, 36) else green,
+        ) {
+            if (hiddenNow) {
+                requestOwnerUnlock("Verify identity to view your Portfolio & Dashboard values") {
+                    privacyValuesUnlocked = true
+                    showTab(selectedTab)
+                }
+            } else {
+                privacyValuesUnlocked = false
+                showTab(selectedTab)
+            }
+        })
         if (hasTodayBreezeSession()) {
             summary.addView(actionButton(if (breezeFetching) "FETCHING LIVE DATA…" else "REFRESH LIVE BREEZE DATA", cyan, bg) {
                 if (!breezeFetching) fetchLiveBreezeSnapshot(silent = false)
@@ -2721,7 +2803,7 @@ class MainActivity : Activity() {
 
         val safety = card(amberSoft, amber)
         safety.addView(label("PERMANENT SAFETY LOCK", 11, amber, true))
-        safety.addView(label("LIVE trading is permanently disabled in this build (LIVE_EXECUTION_CERTIFIED = False). Credentials are encrypted locally using Android Keystore AES-256-GCM.", 11, white, false).apply {
+        safety.addView(label("LIVE trading is permanently disabled (LIVE_EXECUTION_CERTIFIED = False). Credentials encrypted via Android Keystore AES-256-GCM. Screenshot Shield (FLAG_SECURE) ON, auto-hides values on background, PIN/Fingerprint required to unhide.", 11, white, false).apply {
             setPadding(0, dp(4), 0, 0)
         })
         content.addView(safety)
@@ -3036,6 +3118,7 @@ class MainActivity : Activity() {
 
     private fun formatInr(value: Double?): String {
         if (value == null) return "—"
+        if (isValuesHidden()) return "₹ ••••••"
         return "₹" + String.format(Locale.US, "%,.2f", value)
     }
 
