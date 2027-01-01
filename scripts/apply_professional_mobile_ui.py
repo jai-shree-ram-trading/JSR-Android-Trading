@@ -271,7 +271,7 @@ class MainActivity : Activity() {
     private val REQ_DEVICE_UNLOCK = 9441
     private var calYear: Int = Calendar.getInstance(TimeZone.getTimeZone("Asia/Kolkata")).get(Calendar.YEAR)
     private var calMonth: Int = Calendar.getInstance(TimeZone.getTimeZone("Asia/Kolkata")).get(Calendar.MONTH)
-    private var mwUniverse: String = "NIFTY 50"
+    private var mwUniverse: String = "NIFTY 500"
     private var mwSortMode: String = "HIGH_CHG"
     private var mwLiveSymbols: List<String> = emptyList()
     private var mwLiveSource: String = "PACKAGED CSV"
@@ -399,8 +399,61 @@ class MainActivity : Activity() {
         showSecretsOnGate = false
     }
 
+    private fun checkAndShowDailySquareOffPopup() {
+        try {
+            if (ciSkipLoginGate) return
+            val cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Kolkata"))
+            val dow = cal.get(Calendar.DAY_OF_WEEK)
+            if (dow !in Calendar.MONDAY..Calendar.FRIDAY) return
+            val mins = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+            if (mins < 15 * 60 + 12) return
+            val today = todayIst()
+            val prefs = getSharedPreferences("jsr_prefs", Context.MODE_PRIVATE)
+            if (prefs.getString("last_eod_popup_date", "") == today) return
+            prefs.edit().putString("last_eod_popup_date", today).apply()
+
+            val tradeLines = mutableListOf<String>()
+            var stLabel = "PAPER"
+            try {
+                val stRaw = bridgeModule().callAttr("get_status").toString()
+                if (stRaw.trim().startsWith("{")) {
+                    stLabel = JSONObject(stRaw).optString("status", "PAPER")
+                }
+                val logRaw = JSONObject(bridgeModule().callAttr("get_engine_log", 120).toString())
+                val arr = logRaw.optJSONArray("logs") ?: JSONArray()
+                val pat = Regex("(BUY|SELL|ENTRY|EXIT|SQUARE.?OFF|FILLED|TARGET|STOP.?LOSS|ORDER)", RegexOption.IGNORE_CASE)
+                for (i in 0 until arr.length()) {
+                    val line = arr.getString(i)
+                    if (pat.containsMatchIn(line)) tradeLines.add(line)
+                }
+            } catch (_: Exception) {}
+
+            val body = if (tradeLines.isEmpty()) {
+                "Date: $today (15:12 IST Square-Off Time)\nStatus: $stLabel (Zero real orders)\n\nAaj engine log me koi BUY/SELL/EXIT paper trade trigger nahi hua."
+            } else {
+                val preview = tradeLines.takeLast(12).joinToString("\n")
+                "Date: $today (15:12 IST Square-Off Time)\nStatus: $stLabel (Zero real orders)\nMatched trade/order lines: ${tradeLines.size}\n\n$preview"
+            }
+
+            AlertDialog.Builder(this)
+                .setTitle("15:12 IST Square-Off · Aaj Ke Trades")
+                .setMessage(body)
+                .setPositiveButton("VIEW ORDERS") { _, _ -> showTab("Orders") }
+                .setNeutralButton("COPY LOG") { _, _ ->
+                    try {
+                        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        cm.setPrimaryClip(android.content.ClipData.newPlainText("JSR EOD Summary", body))
+                        toast("EOD summary copied")
+                    } catch (_: Exception) {}
+                }
+                .setNegativeButton("CLOSE", null)
+                .show()
+        } catch (_: Exception) {}
+    }
+
     override fun onResume() {
         super.onResume()
+        checkAndShowDailySquareOffPopup()
         // Auto-detect Breeze redirect URL or session token copied from external browser
         val target = loginSessionInput ?: return
         if (target.text.toString().isNotBlank()) return
@@ -614,8 +667,8 @@ class MainActivity : Activity() {
                                 toast("Unlocked! Auto-updating whole app…")
                                 buildTerminalShell()
                                 refreshStatus()
+                                autoStartPaperAfterOtp()
                                 fetchLiveBreezeSnapshot(silent = false, fastOnly = false)
-                                fetchLiveNseIndicesAndUniverse("NIFTY 50", silent = true)
                             }
                         }
                     }
@@ -657,8 +710,8 @@ class MainActivity : Activity() {
                     toast("Saved! Auto-updating whole app…")
                     buildTerminalShell()
                     refreshStatus()
+                    autoStartPaperAfterOtp()
                     fetchLiveBreezeSnapshot(silent = false, fastOnly = false)
-                    fetchLiveNseIndicesAndUniverse("NIFTY 50", silent = true)
                 } catch (e: Exception) {
                     toast("Save failed: ${e.message}")
                 }
@@ -777,6 +830,41 @@ class MainActivity : Activity() {
         )
     }
 
+    private fun autoStartPaperAfterOtp() {
+        try {
+            WeekdayAlarmReceiver.scheduleNext(this)
+        } catch (_: Exception) {}
+        try {
+            startPaperMonitor()
+        } catch (_: Exception) {}
+        val cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Kolkata"))
+        val dow = cal.get(Calendar.DAY_OF_WEEK)
+        val isWeekday = dow in Calendar.MONDAY..Calendar.FRIDAY
+        val mins = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+        val inMarketWindow = isWeekday && mins in (8 * 60 + 55)..(15 * 60 + 30)
+        if (!inMarketWindow) {
+            toast("Ready! Weekday 9:00 AM IST alarm armed — OTP done, market khulte hi PAPER auto-start hoga.")
+            return
+        }
+        Thread {
+            try {
+                syncRuntimeBridge(false)
+                val stRaw = bridgeModule().callAttr("get_status").toString()
+                val alreadyRunning = stRaw.contains("\"RUNNING\"", ignoreCase = true)
+                if (!alreadyRunning) {
+                    bridgeModule().callAttr("start_live_market_paper", "NSE500")
+                    runOnUiThread {
+                        toast("OTP verified — Auto PAPER trading started (NSE500, zero real orders)!")
+                    }
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    toast("Auto PAPER start skipped: ${e.message}")
+                }
+            }
+        }.start()
+    }
+
     private fun buildTerminalShell() {
         loginSessionInput = null
         root = LinearLayout(this).apply {
@@ -883,6 +971,118 @@ class MainActivity : Activity() {
         )
     }
 
+    private fun buildEasyOneTapPaperCard(): LinearLayout {
+        val loggedIn = hasTodayBreezeSession()
+        val cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Kolkata"))
+        val dow = cal.get(Calendar.DAY_OF_WEEK)
+        val isWeekday = dow in Calendar.MONDAY..Calendar.FRIDAY
+        val mins = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+        val inMarket = isWeekday && mins in (8 * 60 + 55)..(15 * 60 + 30)
+
+        var engineRunning = false
+        var engineStateStr = "READY"
+        try {
+            val stRaw = bridgeModule().callAttr("get_status").toString()
+            if (stRaw.trim().startsWith("{")) {
+                engineStateStr = JSONObject(stRaw).optString("status", "IDLE").uppercase(Locale.US)
+                engineRunning = engineStateStr == "RUNNING"
+            }
+        } catch (_: Exception) {}
+
+        val statusTitle: String
+        val statusColor: Int
+        val hintText: String
+        when {
+            !loggedIn -> {
+                statusTitle = "STEP 1: BREEZE OTP LOGIN KARO"
+                statusColor = amber
+                hintText = "Bas 1 baar OTP login karo — uske baad NSE500 PAPER trade apne aap chalega."
+            }
+            engineRunning -> {
+                statusTitle = "● NSE500 PAPER RUNNING"
+                statusColor = green
+                hintText = "Sab auto chal raha hai · 3:12 PM IST par auto square-off popup aayega."
+            }
+            inMarket -> {
+                statusTitle = "READY · MARKET OPEN HAI"
+                statusColor = Color.rgb(251, 191, 36)
+                hintText = "Neeche green button dabao — NSE500 PAPER trading turant start ho jayegi."
+            }
+            else -> {
+                statusTitle = "ARMED · MARKET BAND HAI"
+                statusColor = cyan
+                hintText = "Agle trading din 9:00 AM IST par alarm se auto start hoga (OTP daalne ke baad)."
+            }
+        }
+
+        val c = card()
+        val top = row()
+        top.addView(label("EASY PAPER TRADE", 12, Color.rgb(251, 191, 36), true), weightParams())
+        top.addView(label("NSE500 · ₹0 RISK", 10, green, true))
+        c.addView(top)
+
+        c.addView(label(statusTitle, 15, statusColor, true).apply {
+            setPadding(0, dp(6), 0, dp(4))
+        })
+        c.addView(label(hintText, 11, muted, false).apply {
+            setPadding(0, 0, 0, dp(10))
+        })
+
+        // ONE big primary action button
+        val bigBtn = when {
+            !loggedIn -> actionButton("1. LOGIN WITH BREEZE OTP", cyan, bg) {
+                buildLoginGateShell()
+            }
+            engineRunning -> actionButton("■ STOP NSE500 PAPER TRADE", stopBg, white, stopBorder) {
+                try {
+                    bridgeModule().callAttr("stop_engine_task")
+                    toast("NSE500 PAPER trade stopped")
+                    showTab("Dashboard")
+                } catch (e: Exception) {
+                    toast("Stop error: ${e.message}")
+                }
+            }
+            else -> actionButton("▶ START NSE500 PAPER TRADE", greenSoft, green, green) {
+                try {
+                    WeekdayAlarmReceiver.scheduleNext(this)
+                    startPaperMonitor()
+                    Thread {
+                        try {
+                            syncRuntimeBridge(false)
+                            bridgeModule().callAttr("start_live_market_paper", "NSE500")
+                            runOnUiThread {
+                                toast("NSE500 PAPER trading STARTED!")
+                                showTab("Dashboard")
+                            }
+                        } catch (e: Exception) {
+                            runOnUiThread {
+                                toast("Start failed: ${e.message}")
+                            }
+                        }
+                    }.start()
+                } catch (e: Exception) {
+                    toast("Start error: ${e.message}")
+                }
+            }
+        }
+        c.addView(bigBtn, LinearLayout.LayoutParams(-1, dp(48)))
+
+        // 3 ultra-simple quick shortcuts
+        val quickRow = row().apply { setPadding(0, dp(8), 0, 0) }
+        quickRow.addView(actionButton("ORDERS", panelAlt, white, border) { showTab("Orders") },
+            LinearLayout.LayoutParams(0, dp(38), 1f).apply { marginEnd = dp(6) })
+        quickRow.addView(actionButton("LIVE LOG", panelAlt, white, border) {
+            aiStratSubTab = "LOG"
+            showTab("AI & Strategies")
+        }, LinearLayout.LayoutParams(0, dp(38), 1f).apply { marginEnd = dp(6) })
+        quickRow.addView(actionButton("1M TEST", panelAlt, white, border) {
+            rbSubTab = "REPLAY"
+            showTab("Replay & Backtest")
+        }, LinearLayout.LayoutParams(0, dp(38), 1f))
+        c.addView(quickRow)
+        return c
+    }
+
     private fun buildLaptopActiveSummaryCard(showReloginBtn: Boolean = true): LinearLayout {
         val cfg = loadEditableConfigObject("main", "strategy_main_config.json")
         val loggedIn = hasTodayBreezeSession()
@@ -986,6 +1186,7 @@ class MainActivity : Activity() {
         }
         content.addView(gateCard)
         content.addView(buildLaptopActiveSummaryCard(true))
+        content.addView(buildEasyOneTapPaperCard())
 
         val statusCard = card()
         val head = row()
@@ -1942,6 +2143,7 @@ class MainActivity : Activity() {
             "FADE" -> "3. FADE TRADE  ·  SPIKEFADE & GAP FADE"
             else -> "4. SWING TRADE  ·  Q5 SHARPEMOM DELIVERY"
         }
+        content.addView(buildSimpleRulesSummaryCard(strategyGroup))
         content.addView(sectionTitle("$groupLabel  ·  TAP ANY BOX TO EDIT"))
         content.addView(strategyGroupLogicBoxes(strategyGroup))
 
@@ -2196,6 +2398,57 @@ class MainActivity : Activity() {
                     toast("Save failed: ${e.message}")
                 }
             }.show()
+    }
+
+    private fun buildSimpleRulesSummaryCard(group: String): LinearLayout {
+        val cfg = loadEditableConfigObject("main", "strategy_main_config.json")
+        val engine = cfg.optString("gui_engine_select",
+            getSharedPreferences("jsr_prefs", Context.MODE_PRIVATE)
+                .getString("selected_engine_mode", "TRIPLE: MAIN + SpikeFade + Swing")
+                ?: "TRIPLE: MAIN + SpikeFade + Swing")
+        val plan = cfg.optString("broker_plan", "Flat 20 (₹20/order)").ifBlank { "—" }
+        val sqTime = cfg.optString("squareoff_time", "15:12").ifBlank { "15:12" }
+        val entryStart = cfg.optString("entry_start_time", "—").ifBlank { "—" }
+        val entryEnd = cfg.optString("entry_end_time", "—").ifBlank { "—" }
+        val slPct = cfg.opt("stop_loss_pct")?.toString()?.ifBlank { "—" } ?: "—"
+        val tgtPct = cfg.opt("target_pct")?.toString()?.ifBlank { "—" } ?: "—"
+        val maxPos = cfg.opt("max_positions")?.toString()?.ifBlank { "—" } ?: "—"
+        val maxTrd = cfg.opt("max_trades_per_day")?.toString()?.ifBlank { "—" } ?: "—"
+        val maxLoss = cfg.opt("max_daily_loss")?.toString()?.ifBlank { "—" } ?: "—"
+        val slip = cfg.opt("intraday_slippage_rt_pct")?.toString()?.ifBlank { "—" } ?: "—"
+
+        val groupExplain = when (group) {
+            "COMMON" -> "Yahan se sab strategies ke common rules control hote hain: Engine mode, Brokerage plan, Capital, Daily loss limit, aur Auto Square-Off time."
+            "MAIN" -> "Intraday Momentum & Breakout rules: kis time entry lena hai, kitni positions rakhni hain, aur Stop-Loss / Target % kya hoga."
+            "FADE" -> "SpikeFade & Gap-Fade rules: achanak spike/gap hone par reverse/fade trade kab lena hai aur kab skip karna hai."
+            else -> "Swing Delivery (Q5 SharpeMom) rules: multi-day delivery stocks ke ranking, capital aur holding rules."
+        }
+
+        val c = card()
+        val hdr = row()
+        hdr.addView(label("SIMPLE RULES GUIDE (AAB KI SETTINGS)", 11, Color.rgb(251, 191, 36), true), weightParams())
+        hdr.addView(label("NSE500 · PAPER", 9, green, true))
+        c.addView(hdr)
+        c.addView(label(groupExplain, 11, white, false).apply { setPadding(0, dp(5), 0, dp(8)) })
+
+        val lines = listOf(
+            "1. Engine:" to engine,
+            "2. Entry Window:" to "$entryStart → $entryEnd IST",
+            "3. Auto Square-Off:" to "$sqTime IST (daily popup on)",
+            "4. SL / Target:" to "$slPct% / $tgtPct%",
+            "5. Limits:" to "Max $maxPos pos · $maxTrd trades/day",
+            "6. Plan & Risk:" to "$plan · Loss limit $maxLoss · Slip $slip%",
+        )
+        lines.forEach { (k, v) ->
+            val r = row().apply { setPadding(0, dp(2), 0, dp(2)) }
+            r.addView(label(k, 10, muted, true), LinearLayout.LayoutParams(dp(118), -2))
+            r.addView(label(v, 10, white, false), weightParams())
+            c.addView(r)
+        }
+        c.addView(label("Neeche kisi bhi box par tap karke value safely edit karo — ₹0 real order risk.", 10, cyan, false).apply {
+            setPadding(0, dp(7), 0, 0)
+        })
+        return c
     }
 
     private fun strategyGroupLogicBoxes(group: String): LinearLayout {
@@ -2603,7 +2856,7 @@ class MainActivity : Activity() {
 
         val universes = arrayOf("NSE50", "NSE100", "NSE200", "NSE500", "NSE_ALL_EQ")
         val intervals = arrayOf("1minute", "1second", "full", "hybrid")
-        val univSpinner = Spinner(this).apply { styleDarkSpinner(this, universes.toList(), 0) }
+        val univSpinner = Spinner(this).apply { styleDarkSpinner(this, universes.toList(), 3) }
         val intSpinner = Spinner(this).apply { styleDarkSpinner(this, intervals.toList(), 0) }
 
         box.addView(label("UNIVERSE (RECOMMENDED FOR 1 MONTH: NSE50)", 10, cyan, true).apply { setPadding(0, dp(10), 0, dp(4)) })
@@ -3420,6 +3673,33 @@ class PaperMonitorService : Service() {
             running = true
             worker = Thread {
                 while (running) {
+                    try {
+                        val cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Kolkata"))
+                        val mins = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+                        val fmt = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+                        fmt.timeZone = TimeZone.getTimeZone("Asia/Kolkata")
+                        val today = fmt.format(cal.time)
+                        val prefs = getSharedPreferences("jsr_prefs", Context.MODE_PRIVATE)
+                        if (mins >= 15 * 60 + 12 && prefs.getString("last_eod_notif_date", "") != today) {
+                            prefs.edit().putString("last_eod_notif_date", today).apply()
+                            val nm = getSystemService(NotificationManager::class.java)
+                            val openIntent = Intent(this, MainActivity::class.java).apply {
+                                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                            }
+                            val pi = android.app.PendingIntent.getActivity(
+                                this, 1512, openIntent,
+                                android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
+                            )
+                            val n = Notification.Builder(this, CHANNEL)
+                                .setContentTitle("15:12 IST Auto Square-Off")
+                                .setContentText("Tap to view today's PAPER trade summary.")
+                                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                                .setContentIntent(pi)
+                                .setAutoCancel(true)
+                                .build()
+                            nm?.notify(1512, n)
+                        }
+                    } catch (_: Exception) {}
                     if (!isMarketWindowIst()) {
                         // Auto-stop after 4:05 PM IST or on weekends so battery drain drops to 0%
                         running = false
