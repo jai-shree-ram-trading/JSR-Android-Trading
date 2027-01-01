@@ -272,6 +272,7 @@ class MainActivity : Activity() {
     private var mwLiveSource: String = "PACKAGED CSV"
     private var mwFetchingUniverse: Boolean = false
     private var rbSubTab: String = "REPLAY"
+    private var replayCardRefresh: (() -> Unit)? = null
     private var aiStratSubTab: String = "LOGIC"
     private var dashTradeMode: String = "PAPER"
     private var dashTradePeriod: String = "DAILY"
@@ -289,6 +290,9 @@ class MainActivity : Activity() {
             }
             if (isResumed && selectedTab in setOf("Dashboard", "AI & Strategies")) {
                 pollEngineLogSilent()
+            }
+            if (isResumed && selectedTab == "Replay & Backtest" && rbSubTab == "REPLAY") {
+                replayCardRefresh?.invoke()
             }
             if (isResumed) autoRefreshHandler.postDelayed(this, 3000L)
         }
@@ -2577,6 +2581,8 @@ class MainActivity : Activity() {
             }
         }
 
+        replayCardRefresh = { refreshReplayCard() }
+
         val btnRow = row().apply { setPadding(0, dp(6), 0, 0) }
         btnRow.addView(actionButton("START REPLAY", cyan, bg) {
             try {
@@ -2640,6 +2646,7 @@ class MainActivity : Activity() {
     }
 
     private fun renderHistoricalBacktest() {
+        replayCardRefresh = null
         val box = card()
         box.addView(label("HISTORICAL BACKTEST", 16, white, true))
         box.addView(label("Runs original BreezeTrading.py --backtest --holding-days N. No synthetic or fabricated results.", 11, muted, false).apply {
