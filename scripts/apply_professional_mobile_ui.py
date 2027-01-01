@@ -401,7 +401,7 @@ class MainActivity : Activity() {
 
     private fun checkAndShowDailySquareOffPopup() {
         try {
-            if (ciSkipLoginGate) return
+            if (ciSkipLoginGate || !hasTodayBreezeSession()) return
             val cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Kolkata"))
             val dow = cal.get(Calendar.DAY_OF_WEEK)
             if (dow !in Calendar.MONDAY..Calendar.FRIDAY) return
