@@ -3679,12 +3679,12 @@ class PaperMonitorService : Service() {
                         val fmt = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
                         fmt.timeZone = TimeZone.getTimeZone("Asia/Kolkata")
                         val today = fmt.format(cal.time)
-                        val prefs = getSharedPreferences("jsr_prefs", Context.MODE_PRIVATE)
+                        val prefs = getSharedPreferences("jsr_prefs", android.content.Context.MODE_PRIVATE)
                         if (mins >= 15 * 60 + 12 && prefs.getString("last_eod_notif_date", "") != today) {
                             prefs.edit().putString("last_eod_notif_date", today).apply()
                             val nm = getSystemService(NotificationManager::class.java)
                             val openIntent = Intent(this, MainActivity::class.java).apply {
-                                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                             }
                             val pi = android.app.PendingIntent.getActivity(
                                 this, 1512, openIntent,
